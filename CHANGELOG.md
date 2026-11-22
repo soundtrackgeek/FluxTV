@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-11-22
+
+### Fixed
+
+- Keep the last successful catalog when Xtream or M3U returns an empty list or drops a
+  previously populated content type. Reject malformed Xtream stream responses and preserve
+  the cached catalog's freshness and discovered guide URL on rejected refreshes.
+- Restore Windows native setup using checksum-pinned LGPL libmpv archives for x64 and ARM64.
+
 ## [0.6.1] - 2026-11-22
 
 ### Added

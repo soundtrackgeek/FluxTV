@@ -55,6 +55,7 @@ A fast IPTV player built on a **shared Rust core**, with native front ends per p
   then restores its normal rebuffering wait. Reconnects allow normal analysis for unusual streams.
 - Credentials never reach the web UI: playback goes through a local proxy on `127.0.0.1` with random per-session URLs.
 - Catalog and guide are cached in SQLite and refreshed in the background when stale (channels: 24 h, guide: 12 h).
+- If a provider returns an empty catalog or omits a previously populated content type, FluxTV reports the failed refresh and keeps the cached catalog.
 
 Native codec, control and packaging checks are recorded in
 [Windows player validation](docs/windows-player-validation.md).
@@ -168,6 +169,8 @@ installed apps include the libraries and play offline/local media without downlo
 The default architecture follows Node.js (`x64` or `arm64`); when cross-building, run
 `pnpm setup:mpv x86_64` or `pnpm setup:mpv aarch64` and invoke `pnpm exec tauri build --target …`
 to keep that selection. Direct Cargo builds require setup and a frontend build first.
+The upstream host prunes older archives. When a download returns HTTP 404, update the architecture
+pins in `apps/windows/scripts/mpv-runtime.json` and the corresponding source references in the third-party notices.
 
 Both installers bundle `lib/` beside FluxTV.exe; the build also copies DLLs for development runs.
 The player libraries remain replaceable. See [third-party notices](apps/windows/scripts/THIRD-PARTY.md)

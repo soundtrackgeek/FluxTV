@@ -147,6 +147,10 @@ using your connection". There is no way to export logs for a bug report.
 ### Catalog and guide
 
 #### 10. Make catalog refresh parallel, retried and safe against empty responses
+**Status (0.6.2):** Empty or malformed responses preserve the last successful cached catalog.
+A missing, previously populated content type also fails the refresh. Parallel fetches, retries,
+and protection against smaller non-empty responses are still open.
+
 **Today:** Xtream live and movie catalogs are fetched one after the other
 ([library.rs:210](../crates/fluxtv-core/src/library.rs#L210)), with no retries. `replace_catalog` deletes
 the old catalog unconditionally, so a provider that returns `[]` under load wipes the user's channel list.

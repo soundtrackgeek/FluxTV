@@ -287,7 +287,7 @@ impl XtreamClient {
             ContentKind::Series => "get_series",
         };
         let v = self.get_json(Some(action)).await?;
-        let raw: Vec<RawStream> = if v.is_array() { serde_json::from_value(v)? } else { Vec::new() };
+        let raw: Vec<RawStream> = serde_json::from_value(v)?;
         Ok(raw.into_iter().filter_map(|s| to_channel(s, kind)).collect())
     }
 }

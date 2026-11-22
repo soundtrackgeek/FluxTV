@@ -5,8 +5,8 @@
       "sha256": "d2ff8b2edcd34d2968e544adaa915e5e5c48eb1a0995945005269c2af119a492"
     },
     "mpv": {
-      "url": "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-10-09-06ee185d3f/mpv-dev-lgpl-x86_64-20261009-git-06ee185d3f.7z",
-      "sha256": "d60b44c1095d4d94b2cc4d7bb3a698689f126028681abd47aeaaf7a98adea3ac"
+      "url": "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-22-09cf7a11f2/mpv-dev-lgpl-x86_64-20261122-git-09cf7a11f2.7z",
+      "sha256": "63984c1d1b082ae7f5215a99825d7dbeab420328f66365c21e607892f786c17d"
     }
   },
   "aarch64": {
@@ -15,8 +15,8 @@
       "sha256": "3e8e504dddaadf4464589bafae74175d21ea401adb60ca2e516bb6003e6aa19d"
     },
     "mpv": {
-      "url": "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-10-09-06ee185d3f/mpv-dev-lgpl-aarch64-20261009-git-06ee185d3f.7z",
-      "sha256": "66df0bd4f8682895e3f8b0ee6e99bf7000250d46f80273fea7656777be4bac92"
+      "url": "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-22-09cf7a11f2/mpv-dev-lgpl-aarch64-20261122-git-09cf7a11f2.7z",
+      "sha256": "0548684d91e71335fb0a555d8c0cb1a2c82b0433ff4d7790b2d9c0df84b7aa4f"
     }
   }
 }

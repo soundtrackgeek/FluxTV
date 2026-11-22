@@ -6,10 +6,10 @@ FluxTV itself remains MIT licensed.
 
 - **libmpv-wrapper v0.1.1**: LGPL-2.1, [source](https://github.com/nini22P/libmpv-wrapper/tree/v0.1.1).
   Its license is bundled in `notices/`. [Build instructions](https://github.com/nini22P/libmpv-wrapper).
-- **libmpv (2026-10-09, 06ee185d3f)**: LGPL-2.1-or-later build from
-  [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-10-09-06ee185d3f).
-  [mpv source](https://github.com/mpv-player/mpv/tree/06ee185d3f), including license files.
-  The LGPL build uses FFmpeg b91a82d6d: [source](https://github.com/FFmpeg/FFmpeg/tree/b91a82d6d).
+- **libmpv (2026-11-22, 09cf7a11f2)**: LGPL-2.1-or-later build from
+  [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-11-22-09cf7a11f2).
+  [mpv source](https://github.com/mpv-player/mpv/tree/09cf7a11f2), including license files.
+  The LGPL build uses FFmpeg 359c82515: [source](https://github.com/FFmpeg/FFmpeg/tree/359c82515).
   [Dependency sources and build recipes](https://github.com/zhongfly/mpv-winbuild).
 - **tauri-plugin-libmpv 0.3.2** and **tauri-plugin-libmpv-api 0.3.2**: MPL-2.0,
   [source and license](https://github.com/nini22P/tauri-plugin-libmpv).

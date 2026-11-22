@@ -14,7 +14,7 @@ mod credentials_tests;
 pub use credentials::CredentialStore;
 use credentials::CredentialWrites;
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
 use crate::error::{Error, Result};
 use crate::models::*;
@@ -22,6 +22,11 @@ use crate::search;
 use crate::time::now;
 
 const SCHEMA_VERSION: i64 = 1;
+
+enum CatalogUpdate<'a> {
+    Replace,
+    Refresh { discovered_epg: Option<&'a str> },
+}
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -259,23 +264,44 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        let k = format!("setting.{key}");
-        if let (Some(vault), Some(id)) = (&self.credentials, Self::guide_setting_id(key)) {
+        if self.credentials.is_some() && let Some(id) = Self::guide_setting_id(key) {
             let mut conn = self.conn();
             let tx = conn.transaction()?;
-            let mut writes = CredentialWrites::new(vault.clone());
-            writes.write(&tx, id, "discovered_epg", value)?;
-            tx.execute("DELETE FROM meta WHERE key = ?1", [k])?;
+            let writes = self.write_discovered_guide(&tx, id, value)?;
             tx.commit()?;
-            writes.commit();
-            self.cleanup_credentials(&conn)?;
+            if let Some(writes) = writes {
+                writes.commit();
+                self.cleanup_credentials(&conn)?;
+            }
             return Ok(());
         }
+        let k = format!("setting.{key}");
+        Self::write_setting(&self.conn(), &k, value)
+    }
+
+    fn write_setting(conn: &Connection, key: &str, value: Option<&str>) -> Result<()> {
         match value {
-            Some(v) => self.conn().execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![k, v])?,
-            None => self.conn().execute("DELETE FROM meta WHERE key = ?1", [k])?,
+            Some(v) => conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![key, v])?,
+            None => conn.execute("DELETE FROM meta WHERE key = ?1", [key])?,
         };
         Ok(())
+    }
+
+    fn write_discovered_guide(
+        &self,
+        tx: &Transaction<'_>,
+        source_id: i64,
+        value: Option<&str>,
+    ) -> Result<Option<CredentialWrites>> {
+        let key = format!("setting.m3u_epg_url.{source_id}");
+        if let Some(vault) = &self.credentials {
+            let mut writes = CredentialWrites::new(vault.clone());
+            writes.write(tx, source_id, "discovered_epg", value)?;
+            Self::write_setting(tx, &key, None)?;
+            return Ok(Some(writes));
+        }
+        Self::write_setting(tx, &key, value)?;
+        Ok(None)
     }
 
     // ----- sources ------------------------------------------------------------------------
@@ -422,8 +448,57 @@ impl Store {
         categories: &[Category],
         channels: &[Channel],
     ) -> Result<()> {
+        self.update_catalog(source_id, kinds, categories, channels, CatalogUpdate::Replace)
+    }
+
+    pub(crate) fn replace_refreshed_catalog(
+        &self,
+        source_id: i64,
+        kinds: &[ContentKind],
+        categories: &[Category],
+        channels: &[Channel],
+        discovered_epg: Option<&str>,
+    ) -> Result<()> {
+        self.update_catalog(source_id, kinds, categories, channels, CatalogUpdate::Refresh { discovered_epg })
+    }
+
+    fn update_catalog(
+        &self,
+        source_id: i64,
+        kinds: &[ContentKind],
+        categories: &[Category],
+        channels: &[Channel],
+        update: CatalogUpdate<'_>,
+    ) -> Result<()> {
         self.with_bulk_conn(|c| {
-            let tx = c.transaction()?;
+            // Check the cached kinds and replace them under the same write lock.
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut credential_writes = None;
+            if let CatalogUpdate::Refresh { discovered_epg } = update {
+                if channels.is_empty() {
+                    return Err(Error::Parse("the provider returned an empty catalog".into()));
+                }
+                let incoming_kinds: std::collections::HashSet<_> =
+                    channels.iter().map(|channel| channel.kind).collect();
+                for kind in kinds.iter().filter(|kind| !incoming_kinds.contains(kind)) {
+                    let had_channels: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM channels WHERE source_id = ?1 AND kind = ?2)",
+                        params![source_id, kind.as_str()],
+                        |row| row.get(0),
+                    )?;
+                    if had_channels {
+                        let label = match kind {
+                            ContentKind::Live => "live channels",
+                            ContentKind::Movie => "movies",
+                            ContentKind::Series => "series",
+                        };
+                        return Err(Error::Parse(format!("the provider returned no {label}; the cached catalog was kept")));
+                    }
+                }
+                if let Some(url) = discovered_epg {
+                    credential_writes = self.write_discovered_guide(&tx, source_id, Some(url))?;
+                }
+            }
             for k in kinds {
                 tx.execute("DELETE FROM categories WHERE source_id = ?1 AND kind = ?2", params![source_id, k.as_str()])?;
                 tx.execute("DELETE FROM channels WHERE source_id = ?1 AND kind = ?2", params![source_id, k.as_str()])?;
@@ -460,6 +535,10 @@ impl Store {
             }
             tx.execute("UPDATE sources SET catalog_updated_at = ?2 WHERE id = ?1", params![source_id, now()])?;
             tx.commit()?;
+            if let Some(writes) = credential_writes {
+                writes.commit();
+                self.cleanup_credentials(c)?;
+            }
             Ok(())
         })
     }

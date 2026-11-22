@@ -200,7 +200,7 @@ impl FluxCore {
     pub async fn refresh_catalog(&self, source_id: i64, progress: ProgressFn) -> Result<RefreshReport> {
         let source = self.store.source(source_id)?;
         let stage = "catalog";
-        let (categories, channels, kinds) = match source.kind {
+        let (categories, channels, kinds, discovered_epg) = match source.kind {
             SourceKind::Xtream => {
                 let client = self.xtream(&source)?;
                 let mut categories = Vec::new();
@@ -215,7 +215,7 @@ impl FluxCore {
                     categories.extend(cats);
                     channels.extend(items);
                 }
-                (categories, channels, vec![ContentKind::Live, ContentKind::Movie])
+                (categories, channels, vec![ContentKind::Live, ContentKind::Movie], None)
             }
             SourceKind::M3u => {
                 let bytes = self.download(&source.url, source_id, stage, "playlist", &progress).await?;
@@ -225,11 +225,8 @@ impl FluxCore {
                 if playlist.entries.is_empty() && !text.trim_start().starts_with("#EXTM3U") {
                     return Err(Error::Parse("the URL did not return an M3U playlist".into()));
                 }
-                if let Some(epg) = &playlist.epg_url {
-                    self.store.set_setting(&format!("m3u_epg_url.{source_id}"), Some(epg))?;
-                }
                 let (cats, chans) = m3u::into_catalog(&playlist);
-                (cats, chans, vec![ContentKind::Live, ContentKind::Movie, ContentKind::Series])
+                (cats, chans, vec![ContentKind::Live, ContentKind::Movie, ContentKind::Series], playlist.epg_url)
             }
         };
 
@@ -258,7 +255,7 @@ impl FluxCore {
         let store = self.store.clone();
         let report = RefreshReport { categories: categories.len(), channels: channels.len(), ..Default::default() };
         let matched = tokio::task::spawn_blocking(move || -> Result<usize> {
-            store.replace_catalog(source_id, &kinds, &categories, &channels)?;
+            store.replace_refreshed_catalog(source_id, &kinds, &categories, &channels, discovered_epg.as_deref())?;
             store.resolve_epg_matches(source_id)
         })
         .await
@@ -314,5 +311,115 @@ impl FluxCore {
             done: true,
         });
         Ok(RefreshReport { epg_channels, programmes, epg_matched_by_name: matched, ..Default::default() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn provider(responses: Vec<(&'static str, &'static str)>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for (expected, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert_ne!(count, 0);
+                    request.extend_from_slice(&buffer[..count]);
+                }
+                let line = std::str::from_utf8(&request).unwrap().lines().next().unwrap();
+                assert!(line.contains(expected), "unexpected request: {line}");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (origin, server)
+    }
+
+    fn source(core: &FluxCore, kind: SourceKind, url: String) -> i64 {
+        core.store().insert_source(&NewSource {
+            name: "Test provider".into(),
+            kind,
+            url,
+            username: (kind == SourceKind::Xtream).then(|| "user".into()),
+            password: (kind == SourceKind::Xtream).then(|| "password".into()),
+            epg_url: None,
+        }).unwrap().id
+    }
+
+    #[tokio::test]
+    async fn xtream_refresh_keeps_both_cached_lists_when_one_disappears() {
+        let live = r#"[{"stream_id":1,"name":"Old channel"}]"#;
+        let old_movie = r#"[{"stream_id":2,"name":"Old movie"}]"#;
+        let movie = r#"[{"stream_id":2,"name":"New movie"}]"#;
+        let (url, server) = provider(vec![
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", live),
+            ("action=get_vod_categories", "[]"),
+            ("action=get_vod_streams", "[]"),
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", live),
+            ("action=get_vod_categories", "[]"),
+            ("action=get_vod_streams", old_movie),
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", "[]"),
+            ("action=get_vod_categories", "[]"),
+            ("action=get_vod_streams", movie),
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", r#"{"error":"unavailable"}"#),
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", live),
+            ("action=get_vod_categories", "[]"),
+            ("action=get_vod_streams", movie),
+        ]).await;
+        let core = FluxCore::with_store(Store::open_in_memory().unwrap()).unwrap();
+        let id = source(&core, SourceKind::Xtream, url);
+        let progress: ProgressFn = Arc::new(|_| {});
+        assert_eq!(core.refresh_catalog(id, progress.clone()).await.unwrap().channels, 1);
+        assert_eq!(core.refresh_catalog(id, progress.clone()).await.unwrap().channels, 2);
+        let previous = core.store().source(id).unwrap().catalog_updated_at;
+        let error = core.refresh_catalog(id, progress.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("no live channels"));
+        assert!(matches!(core.refresh_catalog(id, progress.clone()).await, Err(Error::Parse(_))));
+        assert_eq!(core.store().channel(id, ContentKind::Live, "1").unwrap().name, "Old channel");
+        assert_eq!(core.store().channel(id, ContentKind::Movie, "2").unwrap().name, "Old movie");
+        assert_eq!(core.store().source(id).unwrap().catalog_updated_at, previous);
+        assert_eq!(core.refresh_catalog(id, progress).await.unwrap().channels, 2);
+        assert_eq!(core.store().channel(id, ContentKind::Movie, "2").unwrap().name, "New movie");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_m3u_refresh_keeps_catalog_and_discovered_guide() {
+        let (url, server) = provider(vec![
+            ("/playlist", "#EXTM3U url-tvg=\"http://guide.invalid/empty\"\n"),
+            ("/playlist", "#EXTM3U url-tvg=\"http://guide.invalid/good\"\n#EXTINF:-1,Channel\nhttp://stream.invalid/live.ts\n"),
+            ("/playlist", "#EXTM3U url-tvg=\"http://guide.invalid/bad\"\n"),
+        ]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("catalog.db");
+        let core = FluxCore::open(&db).unwrap();
+        let id = source(&core, SourceKind::M3u, format!("{url}/playlist"));
+        let progress: ProgressFn = Arc::new(|_| {});
+        assert!(core.refresh_catalog(id, progress.clone()).await.is_err());
+        assert_eq!(core.store().source(id).unwrap().catalog_updated_at, None);
+        assert_eq!(core.refresh_catalog(id, progress.clone()).await.unwrap().channels, 1);
+        rusqlite::Connection::open(&db).unwrap()
+            .execute("UPDATE sources SET catalog_updated_at = 1 WHERE id = ?1", [id])
+            .unwrap();
+        assert!(core.refresh_catalog(id, progress).await.is_err());
+        assert_eq!(core.store().search_channels(id, ContentKind::Live, "Channel", 10).unwrap().len(), 1);
+        assert_eq!(core.store().source(id).unwrap().catalog_updated_at, Some(1));
+        assert_eq!(core.store().setting(&format!("m3u_epg_url.{id}")).unwrap().as_deref(), Some("http://guide.invalid/good"));
+        server.await.unwrap();
     }
 }
