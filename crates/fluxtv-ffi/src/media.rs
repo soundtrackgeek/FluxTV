@@ -32,11 +32,9 @@ use crate::types::{PlaybackStatus, StreamState};
 
 /// Segments kept in memory (late requests and the playlist window).
 const KEEP_SEGMENTS: usize = 12;
-/// Segments listed in the live playlist.
-const PLAYLIST_WINDOW: usize = 6;
-/// Publish as soon as two independently decodable startup segments exist.
-const START_SEGMENTS: usize = 2;
-const START_TIMEOUT: Duration = Duration::from_secs(25);
+/// Apple's linear HLS minimum. Keep more when short GOPs leave too little media.
+const MIN_PLAYLIST_SEGMENTS: usize = 6;
+const START_TIMEOUT: Duration = Duration::from_secs(45);
 /// Reconnect when the upstream sends nothing for this long.
 const READ_STALL: Duration = Duration::from_secs(15);
 /// Close the upstream when the player hasn't requested anything for this long.
@@ -187,6 +185,7 @@ struct LiveSession {
 
 struct LiveData {
     segments: VecDeque<Arc<Segment>>,
+    playlist_first_sequence: u64,
     evicted_discontinuities: u64,
     target: u32,
     info: StreamInfo,
@@ -205,6 +204,7 @@ impl LiveSession {
             segmenter: Mutex::new(Segmenter::new()),
             data: Mutex::new(LiveData {
                 segments: VecDeque::new(),
+                playlist_first_sequence: 0,
                 evicted_discontinuities: 0,
                 target: 2,
                 info: StreamInfo::default(),
@@ -252,9 +252,25 @@ impl LiveSession {
         true
     }
 
-    fn playlist(&self) -> String {
-        let d = lock(&self.data);
-        let start = d.segments.len().saturating_sub(PLAYLIST_WINDOW);
+    fn playlist(&self) -> Option<String> {
+        let mut d = lock(&self.data);
+        d.last_access = Instant::now();
+        let target = d.segments.iter().map(|s| s.duration.round() as u32).max().unwrap_or(0).max(d.target);
+        let mut duration = 0.0;
+        let mut count = 0;
+        // A published media sequence can only move forward, even if new GOPs are shorter.
+        for segment in d.segments.iter().rev().take_while(|s| s.sequence >= d.playlist_first_sequence) {
+            duration += segment.duration;
+            count += 1;
+            if count >= MIN_PLAYLIST_SEGMENTS && duration >= 3.0 * f64::from(target) {
+                break;
+            }
+        }
+        if count < MIN_PLAYLIST_SEGMENTS || duration < 3.0 * f64::from(target) {
+            return None;
+        }
+        let start = d.segments.len() - count;
+        d.playlist_first_sequence = d.segments[start].sequence;
         let entries: Vec<PlaylistEntry> = d
             .segments
             .iter()
@@ -264,7 +280,7 @@ impl LiveSession {
         // The discontinuity sequence of the first listed segment counts every discontinuity
         // up to and including it.
         let listed_first = d.segments.iter().take(start + 1).filter(|s| s.discontinuity).count() as u64;
-        hls::render_live_playlist(&entries, d.target, d.evicted_discontinuities + listed_first)
+        Some(hls::render_live_playlist(&entries, target, d.evicted_discontinuities + listed_first))
     }
 }
 
@@ -719,26 +735,20 @@ async fn serve_live(
             let notified = s.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            {
-                let d = lock(&s.data);
-                if d.segments.len() >= START_SEGMENTS || d.state == StreamState::Failed {
-                    break;
-                }
+            if !inner.is_current(&s) {
+                return respond(w, 410, "text/plain", &[], b"stream stopped", head_only).await;
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            if let Some(body) = s.playlist() {
+                return respond(w, 200, "application/vnd.apple.mpegurl", &[], body.as_bytes(), head_only).await;
+            }
+            let failed = lock(&s.data).state == StreamState::Failed;
+            if failed || tokio::time::timeout_at(deadline, notified).await.is_err() {
                 break;
             }
         }
-        let (empty, message) = {
-            let d = lock(&s.data);
-            (d.segments.is_empty(), d.message.clone())
-        };
-        if empty {
-            let msg = message.unwrap_or_else(|| "the channel did not start".into());
-            return respond(w, 503, "text/plain", &[], msg.as_bytes(), head_only).await;
-        }
-        let body = s.playlist();
-        return respond(w, 200, "application/vnd.apple.mpegurl", &[], body.as_bytes(), head_only).await;
+        let message = lock(&s.data).message.clone()
+            .unwrap_or_else(|| "the provider did not send enough live video to start playback".into());
+        return respond(w, 503, "text/plain", &[], message.as_bytes(), head_only).await;
     }
 
     let seq = file.strip_suffix(".ts").and_then(|n| n.parse::<u64>().ok());
@@ -934,7 +944,7 @@ mod tests {
     }
 
     /// A fake provider that serves an endless 25 fps MPEG-TS stream (one packet group per frame).
-    async fn fake_provider(gop: u64, gate: Option<Arc<Notify>>) -> String {
+    async fn fake_provider(gop: u64, gate: Option<(Arc<Notify>, Arc<Notify>)>) -> String {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -954,12 +964,12 @@ mod tests {
                         if s.write_all(&chunk).await.is_err() {
                             return;
                         }
-                        // Hold the provider after exactly two closed segments. A client
-                        // must receive its playlist without needing another upstream byte.
-                        if frame == 2 * gop + 1
-                            && let Some(gate) = &gate
+                        // Hold at the old threshold and again with a full startup window.
+                        if (frame == 2 * gop + 1 || frame == 9 * gop + 1)
+                            && let Some((waiting, release)) = &gate
                         {
-                            gate.notified().await;
+                            waiting.notify_one();
+                            release.notified().await;
                         }
                         // Send faster than real time so the test doesn't take seconds.
                         if frame.is_multiple_of(25) {
@@ -1059,29 +1069,58 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn startup_playlist_returns_with_only_two_short_segments() {
-        let gate = Arc::new(Notify::new());
-        let upstream = fake_provider(25, Some(gate.clone())).await;
+    async fn startup_waits_for_a_playable_window_and_keeps_advancing() {
+        let waiting = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let upstream = fake_provider(25, Some((waiting.clone(), release.clone()))).await;
         let server = MediaServer::start(reqwest::Client::new(), Handle::current())
             .await
             .unwrap();
         let url = server.start_live(upstream);
-        let (addr, path) = url.trim_start_matches("http://").split_once('/').unwrap();
-        let (status, body) =
-            tokio::time::timeout(Duration::from_secs(2), get(addr, &format!("/{path}")))
-                .await
-                .expect("playlist must not wait for a third segment or the startup timeout");
+        let request_url = url.clone();
+        let mut request = tokio::spawn(async move {
+            let (addr, path) = request_url.trim_start_matches("http://").split_once('/').unwrap();
+            get(addr, &format!("/{path}")).await
+        });
+        tokio::time::timeout(Duration::from_secs(2), waiting.notified()).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut request).await.is_err());
+        release.notify_one();
+        let (status, body) = tokio::time::timeout(Duration::from_secs(2), request)
+            .await
+            .unwrap()
+            .unwrap();
         let playlist = String::from_utf8(body).unwrap();
         assert_eq!(status, 200, "{playlist}");
         assert!(playlist.contains("#EXT-X-TARGETDURATION:2\n"), "{playlist}");
-        assert_eq!(playlist.matches("#EXTINF:1.000,").count(), 2, "{playlist}");
-        for file in playlist.lines().filter(|l| l.ends_with(".ts")) {
+        let files: Vec<_> = playlist.lines().filter(|l| l.ends_with(".ts")).collect();
+        assert!(files.len() >= MIN_PLAYLIST_SEGMENTS, "{playlist}");
+        let duration: f64 = playlist
+            .lines()
+            .filter_map(|line| line.strip_prefix("#EXTINF:"))
+            .map(|field| field.trim_end_matches(',').parse::<f64>().unwrap())
+            .sum();
+        assert!(duration >= 6.0, "{playlist}");
+        let (addr, path) = url.trim_start_matches("http://").split_once('/').unwrap();
+        for file in &files {
             let (status, data) = get(addr, &format!("/{}", path.replace("index.m3u8", file))).await;
             assert_eq!(status, 200);
             assert_eq!(data[0], 0x47);
             assert_eq!(data.len() % TS_PACKET, 0);
         }
-        gate.notify_one();
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let (status, body) = get(addr, &format!("/{path}")).await;
+                assert_eq!(status, 200);
+                let updated = String::from_utf8(body).unwrap();
+                if updated.lines().rfind(|line| line.ends_with(".ts")) != files.last().copied() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("live playlist must advance after startup");
         server.stop();
     }
 }

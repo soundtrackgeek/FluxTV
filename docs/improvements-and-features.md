@@ -103,6 +103,9 @@ wait and analysis budget are reduced instead of tuning the former mpegts.js stas
 startup timing once per playback attempt. See [channel startup validation](channel-startup-validation.md)
 for measurements, regression checks and device coverage.
 
+**Apple playback follow-up (0.6.3):** AVPlayer manages buffering, and the local live playlist
+waits for enough media to avoid starting too close to the live edge.
+
 #### 6. Let the user choose the stream format (TS or HLS)
 **Today:** Xtream live URLs are always `.ts` ([xtream.rs:185](../crates/fluxtv-core/src/xtream.rs#L185)),
 even when the account's `allowed_output_formats` includes `m3u8`. On Apple, every channel therefore goes

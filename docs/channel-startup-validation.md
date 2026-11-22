@@ -1,5 +1,18 @@
 # Channel startup validation
 
+## Apple playback change in 0.6.3
+
+The local live playlist now waits for at least six completed segments and three HLS target
+durations. AVPlayer uses its default automatic buffering for both local and provider HLS.
+A slow provider can take longer to show the first frame. The 0.5.0 measurements below describe
+the previous Apple buffering policy.
+
+The regression test holds the provider at two segments, checks that the playlist waits for a full
+window, then verifies that its segments can be fetched and that the live edge advances. A loopback
+smoke check with real-time H.264/AAC fixtures decoded about 12 seconds of video and audio for both
+one- and two-second keyframe intervals. The first playlists took 8.9 and 11.9 seconds in that check.
+These measurements cover the Rust media server and FFmpeg on Windows.
+
 Validated on 2026-10-10 for version 0.5.0.
 
 ## Behavior

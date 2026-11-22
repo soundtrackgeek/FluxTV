@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.3] - 2026-11-22
+
+### Fixed
+
+- Restore AVPlayer's automatic buffering for live channels on iOS and tvOS and wait for a full
+  local HLS startup window to prevent playback from stalling just after the first frame.
+
 ## [0.6.2] - 2026-11-22
 
 ### Fixed

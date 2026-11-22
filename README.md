@@ -89,9 +89,9 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
   releases the upstream connection after 30 seconds and resumes transparently.
 - **Single-connection friendly**: the previous upstream connection is closed before the next opens,
   so channel zapping works on accounts limited to one connection.
-- **Faster live startup**: the first three local HLS segments each contain one keyframe interval;
-  playback can open after two segments, with a small AVPlayer forward buffer. Later segments return
-  to about two seconds. Longer provider keyframe intervals still take longer to start.
+- **Live playback buffering**: the local HLS server waits for six or more segments covering at
+  least three target durations. AVPlayer manages buffering and resumes when media is available.
+  Longer provider keyframe intervals can take longer to start.
 - **Movies** with seeking: MP4 files are passed through; movies stored as MPEG-TS are served as a
   seekable HLS VOD playlist. Matroska (MKV) movies are not playable yet and say so.
 - **Search** (same ranking as Windows) and **TV guide grid** with day/time navigation, **Now**, category

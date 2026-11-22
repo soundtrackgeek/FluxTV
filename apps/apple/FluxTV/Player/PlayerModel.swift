@@ -163,19 +163,18 @@ final class PlayerModel: NSObject {
                 // the playlist. A delayed initial response can leave AVPlayer unresolved.
                 // Direct provider HLS URLs keep their normal single player request.
                 if playback.live, url.host == "127.0.0.1", url.path.hasPrefix("/live/"), url.pathExtension == "m3u8" {
-                    let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-                    let (_, response) = try await URLSession.shared.data(for: request)
+                    let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50)
+                    let (data, response) = try await URLSession.shared.data(for: request)
                     guard token == playToken else { return }
                     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                         isLoading = false
-                        await reportFailure(nil)
+                        await reportFailure(nil, token: token, fallback: String(decoding: data, as: UTF8.self))
                         return
                     }
                 }
                 try? AVAudioSession.sharedInstance().setActive(true)
                 let item = AVPlayerItem(url: url)
-                self.player.automaticallyWaitsToMinimizeStalling = !playback.live
-                item.preferredForwardBufferDuration = playback.live ? 1 : 0
+                // Let AVPlayer buffer and resume playback if the live stream runs dry.
                 item.externalMetadata = metadata(for: channel, programme: nil)
                 observe(item, token: token)
                 player.replaceCurrentItem(with: item)
@@ -201,7 +200,7 @@ final class PlayerModel: NSObject {
                     self.isLoading = false
                 case .failed:
                     self.isLoading = false
-                    await self.reportFailure(error)
+                    await self.reportFailure(error, token: token)
                 default:
                     break
                 }
@@ -225,13 +224,14 @@ final class PlayerModel: NSObject {
     }
 
     /// Explain a failed item with what the media server saw (provider errors, codecs).
-    private func reportFailure(_ error: Error?) async {
+    private func reportFailure(_ error: Error?, token: Int, fallback: String? = nil) async {
         guard let app else { return }
         let status = try? await app.run { $0.playbackStatus() }
+        guard token == playToken else { return }
         self.status = status
         if let unsupported = status?.unsupported, !unsupported.isEmpty {
             errorMessage = "This channel uses \(unsupported.joined(separator: " and ")), which Apple devices can't play."
-        } else if let m = status?.message {
+        } else if let m = status?.message ?? fallback, !m.isEmpty {
             errorMessage = "The stream could not be played: \(m)."
         } else {
             errorMessage = error.map { $0.localizedDescription } ?? "The stream could not be played."
