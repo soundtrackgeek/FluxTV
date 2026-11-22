@@ -82,6 +82,10 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
 - **Accounts live in the Keychain** (never in the database). They are iCloud Keychain items, so an
   account added on iPhone also appears on Apple TV, where typing a password with the remote is painful.
 - **Live TV** by category, favorites and recently watched, with now-playing info and progress bars.
+- **Provider HLS first**: Xtream live channels open the provider's own `.m3u8` playlist in AVPlayer,
+  because many panels serve it even when they advertise only `ts`. If it fails or shows no picture
+  within 15 seconds, FluxTV switches to the local MPEG-TS relay below. After that, it uses the
+  relay for that account for the rest of the session.
 - **Live MPEG-TS works on AVPlayer**: many Xtream accounts only allow the `ts` output format, which
   AVPlayer cannot play. The core repackages the stream into keyframe-aligned HLS segments on a local
   server (`127.0.0.1`, random per-session URLs) without transcoding. DVB AC-3/E-AC-3 audio is relabelled

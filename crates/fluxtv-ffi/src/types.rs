@@ -328,10 +328,14 @@ pub struct RefreshOutcome {
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Playback {
-    /// URL to hand to AVPlayer (usually a local `http://127.0.0.1` URL).
+    /// URL to hand to AVPlayer: the provider's own HLS playlist, or a local
+    /// `http://127.0.0.1` URL served by the media server.
     pub url: String,
     pub live: bool,
     pub channel: Channel,
+    /// `url` is the provider's HLS playlist and `play_relayed` can serve the channel through
+    /// the local media server instead if AVPlayer cannot play it.
+    pub can_relay: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

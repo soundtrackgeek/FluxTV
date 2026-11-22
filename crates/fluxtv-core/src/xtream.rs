@@ -186,6 +186,16 @@ impl XtreamCredentials {
             ContentKind::Movie => ("movie", container.unwrap_or("mp4")),
             ContentKind::Series => ("series", container.unwrap_or("mp4")),
         };
+        self.path_url(segment, stream_id, ext)
+    }
+
+    /// The provider's own HLS playlist for a live stream. Many panels serve it even when
+    /// `allowed_output_formats` lists only `ts`, so callers must be ready for it to fail.
+    pub fn live_hls_url(&self, stream_id: &str) -> String {
+        self.path_url("live", stream_id, "m3u8")
+    }
+
+    fn path_url(&self, segment: &str, stream_id: &str, ext: &str) -> String {
         format!(
             "{}/{}/{}/{}/{}.{}",
             self.base,
@@ -365,6 +375,7 @@ mod tests {
     fn builds_stream_urls() {
         let c = XtreamCredentials::new("http://h:80", "u", "p w").unwrap();
         assert_eq!(c.stream_url(ContentKind::Live, "42", None), "http://h/live/u/p%20w/42.ts");
+        assert_eq!(c.live_hls_url("42"), "http://h/live/u/p%20w/42.m3u8");
         assert_eq!(c.stream_url(ContentKind::Movie, "7", Some("mkv")), "http://h/movie/u/p%20w/7.mkv");
         assert!(c.epg_url().starts_with("http://h/xmltv.php?username=u&password=p+w"));
     }

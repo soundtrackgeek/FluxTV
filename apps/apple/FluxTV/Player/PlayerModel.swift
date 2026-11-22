@@ -31,6 +31,15 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var displayObservation: NSKeyValueObservation?
     @ObservationIgnored private static let logger = Logger(subsystem: "com.soundtrackgeek.fluxtv", category: "Playback")
     @ObservationIgnored private var playToken = 0
+    /// The current item is the provider's own HLS playlist and can still fall back to the relay.
+    @ObservationIgnored private var canRelay = false
+    /// The current item is the relay, started because the provider's HLS did not play.
+    @ObservationIgnored private var relayedAfterDirect = false
+    /// Accounts whose provider HLS failed where the relay worked: go straight to the relay.
+    @ObservationIgnored private var relayOnlySources: Set<Int64> = []
+    @ObservationIgnored private var relayWatchdog: Task<Void, Never>?
+    /// How long the provider's HLS may take to show a first frame before using the relay.
+    private static let directStartLimit: Duration = .seconds(15)
 
     var isLive: Bool { channel?.kind == .live }
 
@@ -113,6 +122,9 @@ final class PlayerModel: NSObject {
         playToken += 1
         statusTask?.cancel()
         statusTask = nil
+        relayWatchdog?.cancel()
+        relayWatchdog = nil
+        canRelay = false
         itemObservation = nil
         displayObservation = nil
         player.pause()
@@ -139,6 +151,10 @@ final class PlayerModel: NSObject {
         playToken += 1
         let token = playToken
         let startedAt = ProcessInfo.processInfo.systemUptime
+        relayWatchdog?.cancel()
+        relayWatchdog = nil
+        canRelay = false
+        relayedAfterDirect = false
         itemObservation = nil
         displayObservation = nil
         self.channel = channel
@@ -153,39 +169,91 @@ final class PlayerModel: NSObject {
         updateTransportBar()
         #endif
         let sourceId = self.sourceId
+        let relayOnly = relayOnlySources.contains(sourceId)
         Task {
             do {
-                let playback = try await app.run {
+                var playback = try await app.run {
                     try $0.play(sourceId: sourceId, kind: channel.kind, channelId: channel.id)
                 }
-                guard token == playToken, let url = URL(string: playback.url) else { return }
-                // Let the local server prepare its first segments before AVPlayer opens
-                // the playlist. A delayed initial response can leave AVPlayer unresolved.
-                // Direct provider HLS URLs keep their normal single player request.
-                if playback.live, url.host == "127.0.0.1", url.path.hasPrefix("/live/"), url.pathExtension == "m3u8" {
-                    let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50)
-                    let (data, response) = try await URLSession.shared.data(for: request)
+                guard token == playToken else { return }
+                if playback.canRelay, relayOnly {
+                    playback = try await app.run { try $0.playRelayed(sourceId: sourceId, channelId: channel.id) }
                     guard token == playToken else { return }
-                    let httpStatus = (response as? HTTPURLResponse)?.statusCode
-                    guard httpStatus == 200 else {
-                        isLoading = false
-                        if httpStatus == 403 {
-                            await reportProviderRefusal(sourceId: sourceId, token: token)
-                        } else {
-                            await reportFailure(nil, token: token, fallback: String(decoding: data, as: UTF8.self))
-                        }
-                        return
-                    }
                 }
-                try? AVAudioSession.sharedInstance().setActive(true)
-                let item = AVPlayerItem(url: url)
-                // Let AVPlayer buffer and resume playback if the live stream runs dry.
-                item.externalMetadata = metadata(for: channel, programme: nil)
-                observe(item, token: token)
-                player.replaceCurrentItem(with: item)
-                observeFirstFrame(item, token: token, startedAt: startedAt)
-                player.play()
-                startStatusUpdates(token: token)
+                try await open(playback, channel: channel, token: token, startedAt: startedAt)
+            } catch {
+                guard token == playToken else { return }
+                isLoading = false
+                errorMessage = message(for: error)
+            }
+        }
+    }
+
+    /// Hand a prepared playback to AVPlayer.
+    private func open(_ playback: Playback, channel: Channel, token: Int, startedAt: TimeInterval) async throws {
+        guard let url = URL(string: playback.url) else { return }
+        // Let the local server prepare its first segments before AVPlayer opens
+        // the playlist. A delayed initial response can leave AVPlayer unresolved.
+        // Direct provider HLS URLs keep their normal single player request.
+        if playback.live, url.host == "127.0.0.1", url.path.hasPrefix("/live/"), url.pathExtension == "m3u8" {
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard token == playToken else { return }
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode
+            guard httpStatus == 200 else {
+                isLoading = false
+                if httpStatus == 403 {
+                    await reportProviderRefusal(sourceId: sourceId, token: token)
+                } else {
+                    await reportFailure(nil, token: token, fallback: String(decoding: data, as: UTF8.self))
+                }
+                return
+            }
+        }
+        canRelay = playback.canRelay
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let item = AVPlayerItem(url: url)
+        // Let AVPlayer buffer and resume playback if the live stream runs dry.
+        item.externalMetadata = metadata(for: channel, programme: nil)
+        observe(item, token: token)
+        player.replaceCurrentItem(with: item)
+        observeFirstFrame(item, token: token, startedAt: startedAt)
+        player.play()
+        startStatusUpdates(token: token)
+        if playback.canRelay {
+            relayWatchdog = Task { [weak self] in
+                try? await Task.sleep(for: Self.directStartLimit)
+                guard let self, !Task.isCancelled, token == self.playToken, self.displayObservation != nil else { return }
+                Self.logger.info("provider HLS showed no picture in time; switching to the relay")
+                self.relay(channel, token: token, startedAt: startedAt)
+            }
+        }
+    }
+
+    /// The provider's own HLS did not play: serve its MPEG-TS stream through the local media
+    /// server instead (the path that works for providers that only allow `ts`).
+    private func relay(_ channel: Channel, token: Int, startedAt: TimeInterval) {
+        guard token == playToken, canRelay, let app else { return }
+        canRelay = false
+        relayedAfterDirect = true
+        relayWatchdog?.cancel()
+        relayWatchdog = nil
+        itemObservation = nil
+        displayObservation = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isLoading = true
+        errorMessage = nil
+        let sourceId = self.sourceId
+        Task {
+            // Give the provider a moment to release AVPlayer's HLS session, which counts
+            // against single-connection accounts.
+            try? await Task.sleep(for: .seconds(2))
+            guard token == playToken else { return }
+            do {
+                let playback = try await app.run { try $0.playRelayed(sourceId: sourceId, channelId: channel.id) }
+                guard token == playToken else { return }
+                try await open(playback, channel: channel, token: token, startedAt: startedAt)
             } catch {
                 guard token == playToken else { return }
                 isLoading = false
@@ -204,6 +272,11 @@ final class PlayerModel: NSObject {
                 case .readyToPlay:
                     self.isLoading = false
                 case .failed:
+                    if self.canRelay, let channel = self.channel {
+                        Self.logger.info("provider HLS failed (\(error?.localizedDescription ?? "unknown", privacy: .public)); switching to the relay")
+                        self.relay(channel, token: token, startedAt: ProcessInfo.processInfo.systemUptime)
+                        return
+                    }
                     self.isLoading = false
                     await self.reportFailure(error, token: token)
                 default:
@@ -221,9 +294,13 @@ final class PlayerModel: NSObject {
                       self.controller.isReadyForDisplay, item.status == .readyToPlay
                 else { return }
                 let milliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-                Self.logger.info("time to first frame: \(milliseconds, privacy: .public) ms (Apple)")
+                let path = self.canRelay ? "provider HLS" : "relay"
+                Self.logger.info("time to first frame: \(milliseconds, privacy: .public) ms (Apple, \(path, privacy: .public))")
                 self.isLoading = false
                 self.displayObservation = nil
+                self.relayWatchdog?.cancel()
+                self.relayWatchdog = nil
+                if self.relayedAfterDirect { self.relayOnlySources.insert(self.sourceId) }
             }
         }
     }

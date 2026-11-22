@@ -637,8 +637,18 @@ public protocol FluxEngineProtocol: AnyObject, Sendable {
      * through. Blocks briefly for movies while the file is inspected. Starting a stream always
      * stops the previous upstream connection first, so single-connection accounts keep working
      * when zapping.
+     *
+     * Live Xtream channels return the provider's own HLS playlist first (`can_relay` is set):
+     * AVPlayer fetches it with the system network stack, which some providers accept where
+     * they refuse a direct MPEG-TS connection. Call `play_relayed` if AVPlayer cannot play it.
      */
     func play(sourceId: Int64, kind: ContentKind, channelId: String) throws  -> Playback
+    
+    /**
+     * Serve a live channel's MPEG-TS stream as HLS through the local media server. Used when
+     * AVPlayer could not play the provider's own HLS playlist returned by `play`.
+     */
+    func playRelayed(sourceId: Int64, channelId: String) throws  -> Playback
     
     /**
      * State of the current live stream, for status overlays and error messages.
@@ -890,6 +900,10 @@ open func nowNext(sourceId: Int64, epgIds: [String])throws  -> [NowNext]  {
      * through. Blocks briefly for movies while the file is inspected. Starting a stream always
      * stops the previous upstream connection first, so single-connection accounts keep working
      * when zapping.
+     *
+     * Live Xtream channels return the provider's own HLS playlist first (`can_relay` is set):
+     * AVPlayer fetches it with the system network stack, which some providers accept where
+     * they refuse a direct MPEG-TS connection. Call `play_relayed` if AVPlayer cannot play it.
      */
 open func play(sourceId: Int64, kind: ContentKind, channelId: String)throws  -> Playback  {
     return try  FfiConverterTypePlayback_lift(try rustCallWithError(FfiConverterTypeFluxError_lift) {
@@ -898,6 +912,21 @@ open func play(sourceId: Int64, kind: ContentKind, channelId: String)throws  -> 
             self.uniffiCloneHandle(),
         FfiConverterInt64.lower(sourceId),
         FfiConverterTypeContentKind_lower(kind),
+        FfiConverterString.lower(channelId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Serve a live channel's MPEG-TS stream as HLS through the local media server. Used when
+     * AVPlayer could not play the provider's own HLS playlist returned by `play`.
+     */
+open func playRelayed(sourceId: Int64, channelId: String)throws  -> Playback  {
+    return try  FfiConverterTypePlayback_lift(try rustCallWithError(FfiConverterTypeFluxError_lift) {
+        uniffiCallStatus in
+    uniffi_fluxtv_ffi_fn_method_fluxengine_play_relayed(
+            self.uniffiCloneHandle(),
+        FfiConverterInt64.lower(sourceId),
         FfiConverterString.lower(channelId),uniffiCallStatus
     )
 })
@@ -1553,21 +1582,33 @@ public func FfiConverterTypeNowNext_lower(_ value: NowNext) -> RustBuffer {
 
 public struct Playback: Equatable, Hashable {
     /**
-     * URL to hand to AVPlayer (usually a local `http://127.0.0.1` URL).
+     * URL to hand to AVPlayer: the provider's own HLS playlist, or a local
+     * `http://127.0.0.1` URL served by the media server.
      */
     public var url: String
     public var live: Bool
     public var channel: Channel
+    /**
+     * `url` is the provider's HLS playlist and `play_relayed` can serve the channel through
+     * the local media server instead if AVPlayer cannot play it.
+     */
+    public var canRelay: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * URL to hand to AVPlayer (usually a local `http://127.0.0.1` URL).
-         */url: String, live: Bool, channel: Channel) {
+         * URL to hand to AVPlayer: the provider's own HLS playlist, or a local
+         * `http://127.0.0.1` URL served by the media server.
+         */url: String, live: Bool, channel: Channel, 
+        /**
+         * `url` is the provider's HLS playlist and `play_relayed` can serve the channel through
+         * the local media server instead if AVPlayer cannot play it.
+         */canRelay: Bool) {
         self.url = url
         self.live = live
         self.channel = channel
+        self.canRelay = canRelay
     }
 
     
@@ -1588,7 +1629,8 @@ public struct FfiConverterTypePlayback: FfiConverterRustBuffer {
             try Playback(
                 url: FfiConverterString.read(from: &buf), 
                 live: FfiConverterBool.read(from: &buf), 
-                channel: FfiConverterTypeChannel.read(from: &buf)
+                channel: FfiConverterTypeChannel.read(from: &buf), 
+                canRelay: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1596,6 +1638,7 @@ public struct FfiConverterTypePlayback: FfiConverterRustBuffer {
         FfiConverterString.write(value.url, into: &buf)
         FfiConverterBool.write(value.live, into: &buf)
         FfiConverterTypeChannel.write(value.channel, into: &buf)
+        FfiConverterBool.write(value.canRelay, into: &buf)
     }
 }
 
@@ -3030,7 +3073,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_fluxtv_ffi_checksum_method_fluxengine_now_next() != 20389) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_fluxtv_ffi_checksum_method_fluxengine_play() != 26313) {
+    if (uniffi_fluxtv_ffi_checksum_method_fluxengine_play() != 49823) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_fluxtv_ffi_checksum_method_fluxengine_play_relayed() != 29090) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_fluxtv_ffi_checksum_method_fluxengine_playback_status() != 49674) {

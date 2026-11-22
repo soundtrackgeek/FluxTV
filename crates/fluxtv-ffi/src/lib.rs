@@ -18,6 +18,12 @@ pub use types::*;
 uniffi::setup_scaffolding!();
 
 /// Settings key mapping a Keychain account key to its database source id.
+fn record_watch(store: &fluxtv_core::store::Store, source_id: i64, kind: ContentKind, channel_id: &str) {
+    if let Err(e) = store.record_watch(source_id, kind.into(), channel_id) {
+        log::warn!("could not record history: {e}");
+    }
+}
+
 fn account_setting(key: &str) -> String {
     format!("apple.account.{key}")
 }
@@ -340,12 +346,22 @@ impl FluxEngine {
     /// through. Blocks briefly for movies while the file is inspected. Starting a stream always
     /// stops the previous upstream connection first, so single-connection accounts keep working
     /// when zapping.
+    ///
+    /// Live Xtream channels return the provider's own HLS playlist first (`can_relay` is set):
+    /// AVPlayer fetches it with the system network stack, which some providers accept where
+    /// they refuse a direct MPEG-TS connection. Call `play_relayed` if AVPlayer cannot play it.
     pub fn play(&self, source_id: i64, kind: ContentKind, channel_id: String) -> Result<Playback, FluxError> {
         let store = self.core.store();
         let channel = store.channel(source_id, kind.into(), &channel_id)?;
+        let live = kind == ContentKind::Live;
+        if live && let Some(url) = self.core.live_hls_url(source_id, &channel_id)? {
+            // Free the single upstream connection for AVPlayer.
+            self.media.stop();
+            record_watch(store, source_id, kind, &channel_id);
+            return Ok(Playback { url, live, channel: channel.into(), can_relay: true });
+        }
         let upstream = self.core.stream_url(source_id, kind.into(), &channel_id)?;
         let path = upstream.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-        let live = kind == ContentKind::Live;
         let url = if path.ends_with(".m3u8") {
             // Already HLS (M3U playlists): AVPlayer can fetch it directly.
             self.media.stop();
@@ -359,10 +375,17 @@ impl FluxEngine {
                 .block_on(self.media.prepare_vod(upstream, &ext))
                 .map_err(|message| FluxError::Invalid { message })?
         };
-        if let Err(e) = store.record_watch(source_id, kind.into(), &channel_id) {
-            log::warn!("could not record history: {e}");
-        }
-        Ok(Playback { url, live, channel: channel.into() })
+        record_watch(store, source_id, kind, &channel_id);
+        Ok(Playback { url, live, channel: channel.into(), can_relay: false })
+    }
+
+    /// Serve a live channel's MPEG-TS stream as HLS through the local media server. Used when
+    /// AVPlayer could not play the provider's own HLS playlist returned by `play`.
+    pub fn play_relayed(&self, source_id: i64, channel_id: String) -> Result<Playback, FluxError> {
+        let channel = self.core.store().channel(source_id, ContentKind::Live.into(), &channel_id)?;
+        let upstream = self.core.stream_url(source_id, ContentKind::Live.into(), &channel_id)?;
+        let url = self.media.start_live(upstream);
+        Ok(Playback { url, live: true, channel: channel.into(), can_relay: false })
     }
 
     /// Close the upstream connection (player dismissed).

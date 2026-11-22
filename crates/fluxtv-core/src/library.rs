@@ -151,6 +151,17 @@ impl FluxCore {
         }
     }
 
+    /// The provider's HLS playlist for a live Xtream channel; `None` for M3U sources, whose
+    /// channel URL is the only one known.
+    pub fn live_hls_url(&self, source_id: i64, channel_id: &str) -> Result<Option<String>> {
+        let source = self.store.source(source_id)?;
+        let channel = self.store.channel(source_id, ContentKind::Live, channel_id)?;
+        match source.kind {
+            SourceKind::Xtream => Ok(Some(self.xtream(&source)?.credentials().live_hls_url(&channel.id))),
+            SourceKind::M3u => Ok(None),
+        }
+    }
+
     pub fn epg_url(&self, source: &Source) -> Result<Option<String>> {
         if let Some(u) = source.epg_url.as_ref().filter(|u| !u.is_empty()) {
             return Ok(Some(u.clone()));

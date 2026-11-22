@@ -13,6 +13,12 @@ smoke check with real-time H.264/AAC fixtures decoded about 12 seconds of video 
 one- and two-second keyframe intervals. The first playlists took 8.9 and 11.9 seconds in that check.
 These measurements cover the Rust media server and FFmpeg on Windows.
 
+In 0.6.5, the same account still returned HTTP 403 through the relay on a physical iPhone, while
+VektorTV played the channel on that device. The provider serves live HLS (`.m3u8`, 10-second
+segments behind two redirects to a tokenized edge URL) despite advertising only `ts`. FluxTV now
+opens that playlist in AVPlayer first and falls back to the relay. The startup log line names
+which path produced the first frame (`provider HLS` or `relay`).
+
 In 0.6.4, an idle single-stream Xtream account successfully played the reported NRK1 HD feed
 through the Apple media server on Windows. FFmpeg decoded 599 video frames with audio and no
 decoder errors. A separate local test verifies that a provider's HTTP 403 ends playlist startup

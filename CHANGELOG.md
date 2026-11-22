@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.5] - 2026-11-22
+
+### Fixed
+
+- Play Xtream live channels on iOS and tvOS from the provider's own HLS playlist first, the way
+  VektorTV does. Some providers serve HLS even when they advertise only `ts`, and refused the
+  app's direct MPEG-TS connection on iPhone with HTTP 403 while accepting AVPlayer's HLS requests.
+  If the provider's HLS fails or shows no picture within 15 seconds, FluxTV switches to the local
+  MPEG-TS relay. After that, it uses the relay for that account for the rest of the session.
+
 ## [0.6.4] - 2026-11-22
 
 ### Fixed

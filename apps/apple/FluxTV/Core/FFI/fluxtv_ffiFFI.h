@@ -308,6 +308,11 @@ RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_now_next(uint64_t ptr, int64_t
 RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_play(uint64_t ptr, int64_t source_id, RustBuffer kind, RustBuffer channel_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_PLAY_RELAYED
+#define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_PLAY_RELAYED
+RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_play_relayed(uint64_t ptr, int64_t source_id, RustBuffer channel_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_PLAYBACK_STATUS
 #define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_PLAYBACK_STATUS
 RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_playback_status(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -690,6 +695,12 @@ uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_now_next(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_PLAY
 #define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_PLAY
 uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_play(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_PLAY_RELAYED
+#define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_PLAY_RELAYED
+uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_play_relayed(void
     
 );
 #endif
