@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-11-22
+
+### Added
+
+- GitHub Actions TestFlight workflow (`.github/workflows/testflight.yml`) that archives and uploads
+  both iOS and tvOS builds to App Store Connect on `master` pushes that update
+  `apps/apple/FluxTV.xcodeproj/project.pbxproj`, plus manual `workflow_dispatch` support.
+
+### Changed
+
+- Workspace, Windows app and Apple app version 0.6.1 (Apple build 2).
+
 ## [0.6.0] - 2026-10-10
 
 ### Added

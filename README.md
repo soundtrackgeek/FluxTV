@@ -226,10 +226,13 @@ swift apps/apple/scripts/make-icons.swift apps/apple/FluxTV/Resources/Assets.xca
 
 ### TestFlight
 
-Like Tonehavn, builds go to TestFlight through **Xcode Cloud**. `apps/apple/ci_scripts/ci_post_clone.sh`
-installs Rust on the build machine. Create a workflow per scheme (FluxTV iOS, FluxTV tvOS) with an
-Archive action and TestFlight (internal testing) as the post-action. The apps declare
+Builds go to TestFlight automatically through **GitHub Actions** (`.github/workflows/testflight.yml`).
+Pushing a version or build bump in `apps/apple/FluxTV.xcodeproj/project.pbxproj` to `master` archives
+and uploads both **FluxTV iOS** and **FluxTV tvOS** to App Store Connect using `apps/apple/ExportOptions.plist`
+and the repository's `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY_BASE64` secrets. You can also
+trigger the workflow manually via `workflow_dispatch` for `both`, `ios`, or `tvos`. The apps declare
 `ITSAppUsesNonExemptEncryption = NO`, so builds don't wait for an export compliance answer.
+`apps/apple/ci_scripts/ci_post_clone.sh` is also kept for Xcode Cloud builds.
 
 To upload from a Mac instead, archive and export with automatic signing. App Store Connect rejects builds
 from outdated Xcode betas, so point `DEVELOPER_DIR` at a release Xcode, and bump `CURRENT_PROJECT_VERSION`

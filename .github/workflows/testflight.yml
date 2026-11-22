@@ -1,0 +1,96 @@
+name: TestFlight
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - apps/apple/FluxTV.xcodeproj/project.pbxproj
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Apple platform(s) to archive and upload"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - tvos
+          - ios
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Select Apple platforms
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.set.outputs.targets }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.platform }}" = "tvos" ]; then
+            echo 'targets=[{"name":"tvOS","key":"tvos","scheme":"FluxTV tvOS","destination":"generic/platform=tvOS","rust_target":"aarch64-apple-tvos"}]' >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.platform }}" = "ios" ]; then
+            echo 'targets=[{"name":"iOS","key":"ios","scheme":"FluxTV iOS","destination":"generic/platform=iOS","rust_target":"aarch64-apple-ios"}]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'targets=[{"name":"iOS","key":"ios","scheme":"FluxTV iOS","destination":"generic/platform=iOS","rust_target":"aarch64-apple-ios"},{"name":"tvOS","key":"tvos","scheme":"FluxTV tvOS","destination":"generic/platform=tvOS","rust_target":"aarch64-apple-tvos"}]' >> "$GITHUB_OUTPUT"
+          fi
+
+  upload:
+    name: Archive & Upload (${{ matrix.target.name }})
+    needs: plan
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify Rust core builds cleanly
+        run: cargo test -p fluxtv-core -p fluxtv-ffi
+
+      - name: Archive ${{ matrix.target.scheme }}
+        run: |
+          xcodebuild \
+            -project apps/apple/FluxTV.xcodeproj \
+            -scheme "${{ matrix.target.scheme }}" \
+            -configuration Release \
+            -destination "${{ matrix.target.destination }}" \
+            -derivedDataPath apps/apple/.derivedData/testflight \
+            -archivePath "apps/apple/build/FluxTV-${{ matrix.target.key }}.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+      - name: Export and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          trap 'rm -f "$KEY_PATH"' EXIT
+          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath "apps/apple/build/FluxTV-${{ matrix.target.key }}.xcarchive" \
+            -exportPath "apps/apple/build/upload-${{ matrix.target.key }}" \
+            -exportOptionsPlist apps/apple/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
