@@ -55,7 +55,10 @@ else
 fi
 
 # Bindings are generated from the metadata in the compiled library, so they always match it.
-cargo build --manifest-path "$REPO/Cargo.toml" -p fluxtv-ffi --features bindgen --bin uniffi-bindgen --profile apple-dev
+# Xcode prepends its raw toolchain usr/bin to PATH, where `cc` needs macOS SDKROOT for host builds.
+env -u IPHONEOS_DEPLOYMENT_TARGET -u TVOS_DEPLOYMENT_TARGET \
+    SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+    cargo build --manifest-path "$REPO/Cargo.toml" -p fluxtv-ffi --features bindgen --bin uniffi-bindgen --profile apple-dev
 GEN="$(mktemp -d)"
 trap 'rm -rf "$GEN"' EXIT
 "$TARGET_DIR/apple-dev/uniffi-bindgen" "${LIBS[0]}" "$GEN" \

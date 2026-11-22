@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
 
 - Workspace, Windows app and Apple app version 0.6.1 (Apple build 2).
 
+### Fixed
+
+- Set the macOS `SDKROOT` when building `uniffi-bindgen` inside Xcode's `Build Rust core` phase so
+  host C dependencies compile cleanly on CI archive runners.
+
 ## [0.6.0] - 2026-10-10
 
 ### Added
