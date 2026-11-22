@@ -13,6 +13,12 @@ smoke check with real-time H.264/AAC fixtures decoded about 12 seconds of video 
 one- and two-second keyframe intervals. The first playlists took 8.9 and 11.9 seconds in that check.
 These measurements cover the Rust media server and FFmpeg on Windows.
 
+In 0.6.4, an idle single-stream Xtream account successfully played the reported NRK1 HD feed
+through the Apple media server on Windows. FFmpeg decoded 599 video frames with audio and no
+decoder errors. A separate local test verifies that a provider's HTTP 403 ends playlist startup
+immediately. These checks cover the server and stream data. Physical Apple playback still needs
+verification.
+
 Validated on 2026-10-10 for version 0.5.0.
 
 ## Behavior

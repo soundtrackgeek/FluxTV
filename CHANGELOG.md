@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.4] - 2026-11-22
+
+### Fixed
+
+- End Apple live startup promptly when the provider rejects the request with HTTP 401 or 403.
+  When the account reports that all streams are in use, explain what to close before retrying.
+- Keep obsolete Apple live sessions from taking the upstream connection during a channel switch.
+
 ## [0.6.3] - 2026-11-22
 
 ### Fixed

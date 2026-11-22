@@ -136,6 +136,10 @@ implements and bridges to an `AsyncStream`. Make `play` an `async fn`, like `val
 then updates instantly and stops waking the CPU for nothing on Apple TV.
 
 #### 9. Make playback errors specific and add diagnostics
+**Status (0.6.4):** Apple live startup reports HTTP 401 and 403 immediately. For a 403, it
+checks the Xtream account and identifies an occupied connection limit when the provider confirms
+it. Other status handling, expanded stream details, and diagnostics export remain open.
+
 **Today:** Failures end in generic messages such as "the channel may be offline, or another device is
 using your connection". There is no way to export logs for a bug report.
 **How:**

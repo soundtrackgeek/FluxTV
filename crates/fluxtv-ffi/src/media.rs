@@ -86,6 +86,14 @@ impl State {
             self.released_at = Some(Instant::now());
         }
     }
+
+    fn reserve(&mut self) -> (Lease, Option<Instant>) {
+        self.release();
+        self.next_lease += 1;
+        let lease = Lease { id: self.next_lease, cancel: CancellationToken::new() };
+        self.active = Some(lease.clone());
+        (lease, self.released_at)
+    }
 }
 
 /// The right to use the single upstream connection, until cancelled by the next user.
@@ -190,6 +198,7 @@ struct LiveData {
     target: u32,
     info: StreamInfo,
     state: StreamState,
+    rejection: Option<u16>,
     message: Option<String>,
     reconnects: u32,
     last_access: Instant,
@@ -209,6 +218,7 @@ impl LiveSession {
                 target: 2,
                 info: StreamInfo::default(),
                 state: StreamState::Connecting,
+                rejection: None,
                 message: None,
                 reconnects: 0,
                 last_access: Instant::now(),
@@ -254,6 +264,9 @@ impl LiveSession {
 
     fn playlist(&self) -> Option<String> {
         let mut d = lock(&self.data);
+        if d.rejection.is_some() {
+            return None;
+        }
         d.last_access = Instant::now();
         let target = d.segments.iter().map(|s| s.duration.round() as u32).max().unwrap_or(0).max(d.target);
         let mut duration = 0.0;
@@ -382,18 +395,15 @@ impl Inner {
     /// Take over the single upstream slot: cancel the previous holder and give the provider a
     /// moment to register the closed connection.
     async fn acquire(&self) -> Lease {
-        let (lease, released_at) = {
-            let mut st = lock(&self.state);
-            st.release();
-            st.next_lease += 1;
-            let lease = Lease { id: st.next_lease, cancel: CancellationToken::new() };
-            st.active = Some(lease.clone());
-            (lease, st.released_at)
-        };
+        let (lease, released_at) = lock(&self.state).reserve();
+        Self::wait_for_release(released_at).await;
+        lease
+    }
+
+    async fn wait_for_release(released_at: Option<Instant>) {
         if let Some(wait) = released_at.and_then(|t| SWITCH_GRACE.checked_sub(t.elapsed())) {
             tokio::time::sleep(wait).await;
         }
-        lease
     }
 
     /// The holder finished its request cleanly; the next one needn't wait.
@@ -488,17 +498,24 @@ impl Inner {
     }
 
     fn spawn_live(self: Arc<Self>, session: Arc<LiveSession>) {
-        {
+        let (lease, released_at) = {
+            let mut st = lock(&self.state);
+            // Reserve under the same lock as the session check so an obsolete request
+            // cannot cancel the newer channel's connection.
+            if !st.live.as_ref().is_some_and(|live| Arc::ptr_eq(live, &session)) {
+                return;
+            }
             let mut d = lock(&session.data);
             if d.running {
                 return;
             }
             d.running = true;
             d.last_access = Instant::now();
-        }
+            st.reserve()
+        };
         let handle = self.handle.clone();
         handle.spawn(async move {
-            let lease = self.acquire().await;
+            Self::wait_for_release(released_at).await;
             if self.is_current(&session) && !lease.cancel.is_cancelled() {
                 self.run_live(&session, &lease.cancel).await;
             }
@@ -525,6 +542,19 @@ impl Inner {
                 _ = cancel.cancelled() => return,
                 r = self.http.get(&s.upstream).send() => r.and_then(|r| r.error_for_status()),
             };
+            if let Some(status @ (401 | 403)) = resp.as_ref().err()
+                .and_then(reqwest::Error::status)
+                .map(|status| status.as_u16())
+            {
+                let message = format!("server returned HTTP {status}");
+                log::warn!("live stream rejected: {message}");
+                s.update(|d| {
+                    d.state = StreamState::Failed;
+                    d.rejection = Some(status);
+                    d.message = Some(message);
+                });
+                return;
+            }
             let mut got_segments = false;
             let reason = match resp {
                 Err(e) => fluxtv_core::Error::from(e).to_string(),
@@ -672,6 +702,8 @@ async fn respond(
     let reason = match status {
         200 => "OK",
         206 => "Partial Content",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         410 => "Gone",
@@ -746,9 +778,13 @@ async fn serve_live(
                 break;
             }
         }
-        let message = lock(&s.data).message.clone()
+        let (rejection, message) = {
+            let d = lock(&s.data);
+            (d.rejection, d.message.clone())
+        };
+        let message = message
             .unwrap_or_else(|| "the provider did not send enough live video to start playback".into());
-        return respond(w, 503, "text/plain", &[], message.as_bytes(), head_only).await;
+        return respond(w, rejection.unwrap_or(503), "text/plain", &[], message.as_bytes(), head_only).await;
     }
 
     let seq = file.strip_suffix(".ts").and_then(|n| n.parse::<u64>().ok());
@@ -1066,6 +1102,47 @@ mod tests {
         server.stop();
         let (status, _) = get(addr, &format!("/{path}")).await;
         assert_eq!(status, 410);
+    }
+
+    #[tokio::test]
+    async fn forbidden_live_stream_returns_403_without_reconnecting() {
+        let provider = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let upstream = format!("http://{}/live.ts", provider.local_addr().unwrap());
+        let request = tokio::spawn(async move {
+            let (mut socket, _) = provider.accept().await.unwrap();
+            let mut request_bytes = [0; 1024];
+            assert_ne!(socket.read(&mut request_bytes).await.unwrap(), 0);
+            socket
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let server = MediaServer::start(reqwest::Client::new(), Handle::current()).await.unwrap();
+        let url = server.start_live(upstream);
+        let (addr, path) = url.trim_start_matches("http://").split_once('/').unwrap();
+        let (status, message) = tokio::time::timeout(Duration::from_secs(2), get(addr, &format!("/{path}")))
+            .await
+            .expect("provider rejection should end playlist preparation immediately");
+        assert_eq!(status, 403);
+        assert_eq!(message, b"server returned HTTP 403");
+        assert_eq!(server.status().state, StreamState::Failed);
+        assert_eq!(server.status().reconnects, 0);
+        assert_eq!(get(addr, &format!("/{path}")).await.0, 403);
+        request.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn obsolete_live_session_cannot_reserve_the_active_connection() {
+        let server = MediaServer::start(reqwest::Client::new(), Handle::current()).await.unwrap();
+        let upstream = fake_provider(25, None).await;
+        server.start_live(upstream.clone());
+        let active = lock(&server.inner.state).active.clone().unwrap();
+        let obsolete = LiveSession::new(upstream);
+        server.inner.clone().spawn_live(obsolete.clone());
+
+        assert!(!lock(&obsolete.data).running);
+        assert!(!active.cancel.is_cancelled());
+        assert_eq!(lock(&server.inner.state).active.as_ref().map(|lease| lease.id), Some(active.id));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

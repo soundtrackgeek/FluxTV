@@ -92,6 +92,8 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
 - **Live playback buffering**: the local HLS server waits for six or more segments covering at
   least three target durations. AVPlayer manages buffering and resumes when media is available.
   Longer provider keyframe intervals can take longer to start.
+- **Provider refusals**: if a live stream returns HTTP 403 and the provider confirms all permitted
+  streams are in use, FluxTV asks you to stop playback in another app or on another device.
 - **Movies** with seeking: MP4 files are passed through; movies stored as MPEG-TS are served as a
   seekable HLS VOD playlist. Matroska (MKV) movies are not playable yet and say so.
 - **Search** (same ranking as Windows) and **TV guide grid** with day/time navigation, **Now**, category

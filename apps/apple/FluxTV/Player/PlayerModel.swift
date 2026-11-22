@@ -166,9 +166,14 @@ final class PlayerModel: NSObject {
                     let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50)
                     let (data, response) = try await URLSession.shared.data(for: request)
                     guard token == playToken else { return }
-                    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    let httpStatus = (response as? HTTPURLResponse)?.statusCode
+                    guard httpStatus == 200 else {
                         isLoading = false
-                        await reportFailure(nil, token: token, fallback: String(decoding: data, as: UTF8.self))
+                        if httpStatus == 403 {
+                            await reportProviderRefusal(sourceId: sourceId, token: token)
+                        } else {
+                            await reportFailure(nil, token: token, fallback: String(decoding: data, as: UTF8.self))
+                        }
                         return
                     }
                 }
@@ -235,6 +240,17 @@ final class PlayerModel: NSObject {
             errorMessage = "The stream could not be played: \(m)."
         } else {
             errorMessage = error.map { $0.localizedDescription } ?? "The stream could not be played."
+        }
+    }
+
+    private func reportProviderRefusal(sourceId: Int64, token: Int) async {
+        errorMessage = "Your provider refused this stream (HTTP 403). Check that your account is active and try again."
+        guard let engine = app?.engine,
+              let account = try? await engine.accountInfo(sourceId: sourceId),
+              token == playToken
+        else { return }
+        if account.maxConnections > 0, account.activeConnections >= account.maxConnections {
+            errorMessage = "All streams allowed by your account are in use. Stop playback on another device or app, then try again."
         }
     }
 
