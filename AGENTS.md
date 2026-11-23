@@ -21,3 +21,9 @@
    - Use `git add` to stage all modified files (README.md, CHANGELOG.md, and code files)
    - Create descriptive commit message following existing style
    - Push to remote repository with `git push`
+
+5. **Clean up build artifacts after every push**:
+   - Run `cargo clean` in the repo root to delete `target/` (Rust build output grows to 20 GB+ otherwise)
+   - Remove other git-ignored build output that can be regenerated, such as `apps/windows/dist/`
+   - Do not delete `.env`, `apps/windows/node_modules/` or the bundled libmpv files in `apps/windows/src-tauri/lib/`. They are needed to build and run, and some cannot be regenerated from the repo
+   - Check with `git status --ignored --short` that only the expected ignored files remain
