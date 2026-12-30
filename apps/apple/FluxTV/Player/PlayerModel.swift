@@ -22,6 +22,8 @@ final class PlayerModel: NSObject {
     private(set) var status: PlaybackStatus?
     private(set) var errorMessage: String?
     private(set) var isLoading = false
+    /// Reopening a live stream that was interrupted.
+    private(set) var isRecovering = false
     var isPresented = false
     private(set) var isPictureInPicture = false
 
@@ -37,7 +39,27 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var relayedAfterDirect = false
     /// Accounts whose provider HLS failed where the relay worked: go straight to the relay.
     @ObservationIgnored private var relayOnlySources: Set<Int64> = []
+    /// Accounts whose provider HLS has played, so a later failure is no reason to avoid it.
+    @ObservationIgnored private var directSources: Set<Int64> = []
     @ObservationIgnored private var relayWatchdog: Task<Void, Never>?
+    /// The current channel plays through the relay instead of the provider's HLS.
+    @ObservationIgnored private var usingRelay = false
+    /// The current channel has shown a picture or advanced, so an interruption is worth retrying.
+    @ObservationIgnored private var hasPlayed = false
+    @ObservationIgnored private var recoveryAttempts = 0
+    @ObservationIgnored private var endObservers: [NSObjectProtocol] = []
+    /// Closing the upstream connection; the next stream waits for it.
+    @ObservationIgnored private var stopTask: Task<Void, Never>?
+    /// Live playback was closed because the app went to the background (tvOS).
+    @ObservationIgnored private var isSuspended = false
+    /// Waits before each attempt to reopen an interrupted live stream.
+    private static let recoveryDelays: [Duration] = [.zero, .seconds(2), .seconds(5), .seconds(10), .seconds(20)]
+    /// Status ticks (2 s each) without progress before a live stream is reopened. The relay
+    /// reconnects by itself, so it gets longer.
+    private static let directStallTicks = 6
+    private static let relayStallTicks = 20
+    /// Status ticks of steady playback after which the recovery attempts start over.
+    private static let healthyTicks = 15
     /// How long the provider's HLS may take to show a first frame before using the relay.
     private static let directStartLimit: Duration = .seconds(15)
 
@@ -125,8 +147,9 @@ final class PlayerModel: NSObject {
         relayWatchdog?.cancel()
         relayWatchdog = nil
         canRelay = false
-        itemObservation = nil
-        displayObservation = nil
+        isSuspended = false
+        isRecovering = false
+        clearObservers()
         player.pause()
         player.replaceCurrentItem(with: nil)
         channel = nil
@@ -135,7 +158,44 @@ final class PlayerModel: NSObject {
         errorMessage = nil
         isLoading = false
         isPresented = false
-        if let app { Task { _ = try? await app.run { $0.stopPlayback() } } }
+        releaseUpstream()
+    }
+
+    private func releaseUpstream() {
+        guard let app else { return }
+        stopTask = Task { _ = try? await app.run { $0.stopPlayback() } }
+    }
+
+    #if os(tvOS)
+    /// The app left the screen. Close a live stream: it would be stale on return, and it would
+    /// keep holding the account's connection.
+    func enteredBackground() {
+        guard channel != nil, isLive, isPresented, !isPictureInPicture, errorMessage == nil else { return }
+        playToken += 1
+        statusTask?.cancel()
+        relayWatchdog?.cancel()
+        clearObservers()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isSuspended = true
+        releaseUpstream()
+    }
+
+    /// Back on screen: reopen the channel at the live edge.
+    func becameActive() {
+        guard isSuspended, let channel else { return }
+        isSuspended = false
+        recoveryAttempts = 0
+        // The network may still be waking up, so a channel that worked before gets retries.
+        if hasPlayed { load(channel, recoveryDelay: .zero) } else { start(channel) }
+    }
+    #endif
+
+    private func clearObservers() {
+        itemObservation = nil
+        displayObservation = nil
+        for observer in endObservers { NotificationCenter.default.removeObserver(observer) }
+        endObservers = []
     }
 
     func favoriteChanged(_ id: String, _ on: Bool) {
@@ -147,6 +207,41 @@ final class PlayerModel: NSObject {
     }
 
     private func start(_ channel: Channel) {
+        recoveryAttempts = 0
+        hasPlayed = false
+        usingRelay = false
+        nowNext = nil
+        player.pause()
+        // Clear the previous picture and its display-ready state before measuring a zap.
+        player.replaceCurrentItem(with: nil)
+        load(channel, recoveryDelay: nil)
+    }
+
+    /// Reopen an interrupted live stream the way it was playing, or give up after a few tries.
+    private func recover() {
+        guard let channel, isLive else { return }
+        guard recoveryAttempts < Self.recoveryDelays.count else {
+            let reason = status?.message.map { ": \($0)" } ?? ""
+            playToken += 1
+            statusTask?.cancel()
+            clearObservers()
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            isRecovering = false
+            isLoading = false
+            errorMessage = "The stream was interrupted and could not be restarted\(reason)."
+            releaseUpstream()
+            return
+        }
+        let delay = Self.recoveryDelays[recoveryAttempts]
+        recoveryAttempts += 1
+        Self.logger.info("live stream interrupted; reopening (attempt \(self.recoveryAttempts, privacy: .public))")
+        load(channel, recoveryDelay: delay)
+    }
+
+    /// Open a channel. With `recoveryDelay`, reopen the current one: the last picture stays up
+    /// until the new item replaces it, and failures lead to further attempts.
+    private func load(_ channel: Channel, recoveryDelay: Duration?) {
         guard let app else { return }
         playToken += 1
         let token = playToken
@@ -155,34 +250,40 @@ final class PlayerModel: NSObject {
         relayWatchdog = nil
         canRelay = false
         relayedAfterDirect = false
-        itemObservation = nil
-        displayObservation = nil
+        isSuspended = false
+        clearObservers()
         self.channel = channel
-        nowNext = nil
         status = nil
         errorMessage = nil
         isLoading = true
-        player.pause()
-        // Clear the previous picture and its display-ready state before measuring a zap.
-        player.replaceCurrentItem(with: nil)
+        isRecovering = recoveryDelay != nil
         #if os(tvOS)
         updateTransportBar()
         #endif
         let sourceId = self.sourceId
-        let relayOnly = relayOnlySources.contains(sourceId)
+        let relayOnly = usingRelay || relayOnlySources.contains(sourceId)
+        let stopping = stopTask
         Task {
+            await stopping?.value
+            if let recoveryDelay { try? await Task.sleep(for: recoveryDelay) }
+            guard token == playToken else { return }
             do {
                 var playback = try await app.run {
                     try $0.play(sourceId: sourceId, kind: channel.kind, channelId: channel.id)
                 }
                 guard token == playToken else { return }
                 if playback.canRelay, relayOnly {
+                    usingRelay = true
                     playback = try await app.run { try $0.playRelayed(sourceId: sourceId, channelId: channel.id) }
                     guard token == playToken else { return }
                 }
                 try await open(playback, channel: channel, token: token, startedAt: startedAt)
             } catch {
                 guard token == playToken else { return }
+                if isRecovering {
+                    recover()
+                    return
+                }
                 isLoading = false
                 errorMessage = message(for: error)
             }
@@ -195,12 +296,18 @@ final class PlayerModel: NSObject {
         // Let the local server prepare its first segments before AVPlayer opens
         // the playlist. A delayed initial response can leave AVPlayer unresolved.
         // Direct provider HLS URLs keep their normal single player request.
-        if playback.live, url.host == "127.0.0.1", url.path.hasPrefix("/live/"), url.pathExtension == "m3u8" {
+        let local = url.host == "127.0.0.1"
+        if playback.live, local, url.path.hasPrefix("/live/"), url.pathExtension == "m3u8" {
             let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50)
             let (data, response) = try await URLSession.shared.data(for: request)
             guard token == playToken else { return }
             let httpStatus = (response as? HTTPURLResponse)?.statusCode
             guard httpStatus == 200 else {
+                if isRecovering {
+                    // Often a 403 while the provider still counts the lost connection.
+                    recover()
+                    return
+                }
                 isLoading = false
                 if httpStatus == 403 {
                     await reportProviderRefusal(sourceId: sourceId, token: token)
@@ -210,17 +317,18 @@ final class PlayerModel: NSObject {
                 return
             }
         }
-        canRelay = playback.canRelay
+        // The provider's HLS worked before an interruption: reopen it instead of relaying.
+        canRelay = playback.canRelay && !isRecovering
         try? AVAudioSession.sharedInstance().setActive(true)
         let item = AVPlayerItem(url: url)
         // Let AVPlayer buffer and resume playback if the live stream runs dry.
-        item.externalMetadata = metadata(for: channel, programme: nil)
+        item.externalMetadata = metadata(for: channel, programme: nowNext?.now)
         observe(item, token: token)
         player.replaceCurrentItem(with: item)
-        observeFirstFrame(item, token: token, startedAt: startedAt)
+        if !isRecovering { observeFirstFrame(item, token: token, startedAt: startedAt) }
         player.play()
-        startStatusUpdates(token: token)
-        if playback.canRelay {
+        startStatusUpdates(token: token, stallTicks: local ? Self.relayStallTicks : Self.directStallTicks)
+        if canRelay {
             relayWatchdog = Task { [weak self] in
                 try? await Task.sleep(for: Self.directStartLimit)
                 guard let self, !Task.isCancelled, token == self.playToken, self.displayObservation != nil else { return }
@@ -236,10 +344,11 @@ final class PlayerModel: NSObject {
         guard token == playToken, canRelay, let app else { return }
         canRelay = false
         relayedAfterDirect = true
+        usingRelay = true
+        hasPlayed = false
         relayWatchdog?.cancel()
         relayWatchdog = nil
-        itemObservation = nil
-        displayObservation = nil
+        clearObservers()
         player.pause()
         player.replaceCurrentItem(with: nil)
         isLoading = true
@@ -263,6 +372,7 @@ final class PlayerModel: NSObject {
     }
 
     private func observe(_ item: AVPlayerItem, token: Int) {
+        let itemId = ObjectIdentifier(item)
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
             let error = item.error
@@ -272,17 +382,39 @@ final class PlayerModel: NSObject {
                 case .readyToPlay:
                     self.isLoading = false
                 case .failed:
-                    if self.canRelay, let channel = self.channel {
-                        Self.logger.info("provider HLS failed (\(error?.localizedDescription ?? "unknown", privacy: .public)); switching to the relay")
-                        self.relay(channel, token: token, startedAt: ProcessInfo.processInfo.systemUptime)
-                        return
-                    }
-                    self.isLoading = false
-                    await self.reportFailure(error, token: token)
+                    await self.itemFailed(itemId, error: error, token: token)
                 default:
                     break
                 }
             }
+        }
+        let center = NotificationCenter.default
+        endObservers = [
+            center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
+                let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                Task { @MainActor [weak self] in await self?.itemFailed(itemId, error: error, token: token) }
+            },
+            // A live stream has no end: the provider closed the playlist.
+            center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isLive else { return }
+                    await self.itemFailed(itemId, error: nil, token: token)
+                }
+            },
+        ]
+    }
+
+    /// The current item stopped with an error. One failure can be reported more than once.
+    private func itemFailed(_ itemId: ObjectIdentifier, error: Error?, token: Int) async {
+        guard token == playToken, let item = player.currentItem, ObjectIdentifier(item) == itemId else { return }
+        if isLive, hasPlayed || isRecovering {
+            recover()
+        } else if canRelay, let channel {
+            Self.logger.info("provider HLS failed (\(error?.localizedDescription ?? "unknown", privacy: .public)); switching to the relay")
+            relay(channel, token: token, startedAt: ProcessInfo.processInfo.systemUptime)
+        } else {
+            isLoading = false
+            await reportFailure(error, token: token)
         }
     }
 
@@ -297,10 +429,16 @@ final class PlayerModel: NSObject {
                 let path = self.canRelay ? "provider HLS" : "relay"
                 Self.logger.info("time to first frame: \(milliseconds, privacy: .public) ms (Apple, \(path, privacy: .public))")
                 self.isLoading = false
+                self.hasPlayed = true
                 self.displayObservation = nil
                 self.relayWatchdog?.cancel()
                 self.relayWatchdog = nil
-                if self.relayedAfterDirect { self.relayOnlySources.insert(self.sourceId) }
+                if self.canRelay {
+                    self.directSources.insert(self.sourceId)
+                    self.canRelay = false
+                } else if self.relayedAfterDirect, !self.directSources.contains(self.sourceId) {
+                    self.relayOnlySources.insert(self.sourceId)
+                }
             }
         }
     }
@@ -331,10 +469,14 @@ final class PlayerModel: NSObject {
         }
     }
 
-    private func startStatusUpdates(token: Int) {
+    /// Poll the media server and the guide, and reopen a live stream that stopped advancing.
+    private func startStatusUpdates(token: Int, stallTicks: Int) {
         statusTask?.cancel()
         statusTask = Task { [weak self] in
             var tick = 0
+            var lastTime: Double?
+            var stalled = 0
+            var healthy = 0
             while !Task.isCancelled {
                 guard let self, token == self.playToken, let app = self.app, let channel = self.channel else { return }
                 if tick % 15 == 0, channel.kind == .live, let epg = channel.epgId {
@@ -350,7 +492,36 @@ final class PlayerModel: NSObject {
                 if let s = try? await app.run({ $0.playbackStatus() }), token == self.playToken {
                     self.status = s
                     if s.state == .failed, self.errorMessage == nil {
+                        if self.hasPlayed || self.isRecovering {
+                            self.recover()
+                            return
+                        }
                         self.errorMessage = "The stream stopped: \(s.message ?? "the provider closed the connection")."
+                    }
+                }
+                guard !Task.isCancelled, token == self.playToken else { return }
+                if channel.kind == .live, self.player.currentItem != nil {
+                    let time = self.player.currentTime().seconds
+                    let state = self.player.timeControlStatus
+                    if state == .paused {
+                        stalled = 0
+                    } else if let last = lastTime, abs(time - last) > 0.05 {
+                        stalled = 0
+                        if state == .playing {
+                            self.hasPlayed = true
+                            self.isRecovering = false
+                            healthy += 1
+                            if healthy == Self.healthyTicks { self.recoveryAttempts = 0 }
+                        }
+                    } else {
+                        healthy = 0
+                        // The relay is already reconnecting to the provider.
+                        if self.status?.state != .reconnecting { stalled += 1 }
+                    }
+                    lastTime = time
+                    if stalled >= stallTicks, self.hasPlayed || self.isRecovering, self.errorMessage == nil {
+                        self.recover()
+                        return
                     }
                 }
                 tick += 1

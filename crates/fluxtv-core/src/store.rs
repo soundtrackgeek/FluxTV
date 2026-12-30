@@ -128,6 +128,9 @@ const MAX_PROGRAMME_SECS: i64 = 12 * 3600;
 pub struct Store {
     path: Option<PathBuf>,
     conn: Mutex<Connection>,
+    /// Favorites and history are written here, so that waiting for a bulk import to finish
+    /// doesn't hold up readers. `None` for in-memory databases.
+    writer: Option<Mutex<Connection>>,
     /// Passwords held only in memory (the Apple apps keep them in the Keychain and hand
     /// them over at launch). Used when the database row has no password.
     runtime_passwords: Mutex<HashMap<i64, String>>,
@@ -207,16 +210,21 @@ impl Store {
         }
         let conn = Connection::open(&path)?;
         configure(&conn)?;
-        let store = Self { path: Some(path), conn: Mutex::new(conn), runtime_passwords: Mutex::default(), credentials };
+        let mut store = Self { path: Some(path), conn: Mutex::new(conn), writer: None, runtime_passwords: Mutex::default(), credentials };
         store.migrate()?;
         store.migrate_credentials()?;
+        if let Some(path) = &store.path {
+            let writer = Connection::open(path)?;
+            configure(&writer)?;
+            store.writer = Some(Mutex::new(writer));
+        }
         Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         configure(&conn)?;
-        let store = Self { path: None, conn: Mutex::new(conn), runtime_passwords: Mutex::default(), credentials: None };
+        let store = Self { path: None, conn: Mutex::new(conn), writer: None, runtime_passwords: Mutex::default(), credentials: None };
         store.migrate()?;
         Ok(store)
     }
@@ -234,6 +242,14 @@ impl Store {
     fn conn(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves the connection itself usable.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Connection for small user writes. Never call `conn()` while holding it.
+    fn write_conn(&self) -> MutexGuard<'_, Connection> {
+        match &self.writer {
+            Some(w) => w.lock().unwrap_or_else(|e| e.into_inner()),
+            None => self.conn(),
+        }
     }
 
     /// Run `f` on a dedicated connection (file databases) or the shared one (in-memory).
@@ -637,7 +653,7 @@ impl Store {
 
     /// Toggle a favorite; returns the new state.
     pub fn toggle_favorite(&self, source_id: i64, kind: ContentKind, channel_id: &str) -> Result<bool> {
-        let conn = self.conn();
+        let conn = self.write_conn();
         let removed = conn.execute(
             "DELETE FROM favorites WHERE source_id = ?1 AND kind = ?2 AND channel_id = ?3",
             params![source_id, kind.as_str(), channel_id],
@@ -654,7 +670,7 @@ impl Store {
 
     /// Set a favorite explicitly (used to restore favorites from a backup).
     pub fn set_favorite(&self, source_id: i64, kind: ContentKind, channel_id: &str, favorite: bool) -> Result<()> {
-        let conn = self.conn();
+        let conn = self.write_conn();
         if favorite {
             conn.execute(
                 "INSERT OR IGNORE INTO favorites(source_id, kind, channel_id, added_at) VALUES (?1, ?2, ?3, ?4)",
@@ -697,10 +713,11 @@ impl Store {
     }
 
     pub fn record_watch(&self, source_id: i64, kind: ContentKind, channel_id: &str) -> Result<()> {
-        let conn = self.conn();
+        let watched_at = now(); // before a possible wait for the write lock
+        let conn = self.write_conn();
         conn.execute(
             "INSERT OR REPLACE INTO history(source_id, kind, channel_id, watched_at) VALUES (?1, ?2, ?3, ?4)",
-            params![source_id, kind.as_str(), channel_id, now()],
+            params![source_id, kind.as_str(), channel_id, watched_at],
         )?;
         // Keep history bounded.
         conn.execute(
@@ -727,7 +744,7 @@ impl Store {
     }
 
     pub fn clear_history(&self, source_id: i64) -> Result<()> {
-        self.conn().execute("DELETE FROM history WHERE source_id = ?1", [source_id])?;
+        self.write_conn().execute("DELETE FROM history WHERE source_id = ?1", [source_id])?;
         Ok(())
     }
 
@@ -780,7 +797,8 @@ impl Store {
     /// Returns how many channels were matched by name.
     pub fn resolve_epg_matches(&self, source_id: i64) -> Result<usize> {
         self.with_bulk_conn(|c| {
-            let tx = c.transaction()?;
+            // Lock before reading: a write in between would make the updates below fail.
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut known: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut exact: HashMap<String, String> = HashMap::new();
             let mut loose: HashMap<String, String> = HashMap::new();
@@ -945,6 +963,47 @@ impl EpgSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_continue_while_a_write_waits_for_an_import() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("t.db")).unwrap();
+        let id = store
+            .insert_source(&NewSource {
+                name: "T".into(),
+                kind: SourceKind::Xtream,
+                url: "http://h".into(),
+                username: None,
+                password: None,
+                epg_url: None,
+            })
+            .unwrap()
+            .id;
+        let (started, on_start) = channel();
+        let (finish, on_finish) = channel::<()>();
+        let (watched, on_watched) = channel();
+        let (read, on_read) = channel();
+        std::thread::scope(|s| {
+            let store = &store;
+            s.spawn(move || {
+                store.import_epg(id, 0, |_| {
+                    started.send(()).unwrap();
+                    let _ = on_finish.recv_timeout(Duration::from_secs(10));
+                    Ok(())
+                })
+            });
+            on_start.recv().unwrap();
+            s.spawn(move || watched.send(store.record_watch(id, ContentKind::Live, "1")).unwrap());
+            assert!(on_watched.recv_timeout(Duration::from_millis(300)).is_err(), "the write waits");
+            s.spawn(move || read.send(store.categories(id, ContentKind::Live).is_ok()).unwrap());
+            let result = on_read.recv_timeout(Duration::from_secs(3));
+            finish.send(()).unwrap();
+            assert_eq!(result, Ok(true), "reads must not wait for the import");
+            on_watched.recv().unwrap().unwrap();
+        });
+    }
 
     fn store_with_source() -> (Store, i64) {
         let s = Store::open_in_memory().unwrap();

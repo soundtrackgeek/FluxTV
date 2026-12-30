@@ -91,6 +91,8 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
   because many panels serve it even when they advertise only `ts`. If it fails or shows no picture
   within 15 seconds, FluxTV switches to the local MPEG-TS relay below. After that, it uses the
   relay for that account for the rest of the session.
+- **Live stream recovery**: if a live channel freezes or drops, FluxTV reopens it automatically and
+  shows an error only after five failed attempts. On Apple TV, returning to the app reopens the channel live.
 - **Live MPEG-TS works on AVPlayer**: many Xtream accounts only allow the `ts` output format, which
   AVPlayer cannot play. The core repackages the stream into keyframe-aligned HLS segments on a local
   server (`127.0.0.1`, random per-session URLs) without transcoding. DVB AC-3/E-AC-3 audio is relabelled

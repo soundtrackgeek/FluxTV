@@ -39,7 +39,7 @@ struct PlayerStatusOverlay: View {
                     if let channel = player.channel {
                         Text(channel.displayName).font(.headline).foregroundStyle(.white)
                     }
-                    if player.status?.state == .reconnecting {
+                    if player.isRecovering || player.status?.state == .reconnecting {
                         Text("Reconnecting…").font(.caption).foregroundStyle(.white.opacity(0.7))
                     }
                 }

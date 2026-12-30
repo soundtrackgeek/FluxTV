@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-12-30
+
+### Fixed
+
+- Reopen live channels on Apple TV, iPhone and iPad when the picture freezes, the stream ends or
+  AVPlayer reports an error. FluxTV retries up to five times with increasing pauses before showing an error.
+- Reopen the provider's HLS after an interruption instead of switching to the MPEG-TS relay, and
+  don't move a whole account to the relay when its HLS has already played in this session.
+- Reopen the live channel at the live edge when returning to FluxTV on Apple TV. The provider
+  connection is closed while the app is in the background.
+- Start channels and show lists without waiting for a running guide or catalog import.
+- Keep all frames when relaying live MPEG-TS with open GOPs. Reordered frames were mistaken for a
+  timestamp reset, which dropped most of the video.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

@@ -35,6 +35,10 @@ struct RootView: View {
         }
         .task { await app.start() }
         .onChange(of: scenePhase) { _, phase in
+            #if os(tvOS)
+            if phase == .background { app.player.enteredBackground() }
+            if phase == .active { app.player.becameActive() }
+            #endif
             guard phase == .active, app.isStarted else { return }
             Task {
                 // Pick up accounts added on another device through iCloud Keychain.

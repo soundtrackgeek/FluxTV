@@ -18,12 +18,6 @@ pub use types::*;
 uniffi::setup_scaffolding!();
 
 /// Settings key mapping a Keychain account key to its database source id.
-fn record_watch(store: &fluxtv_core::store::Store, source_id: i64, kind: ContentKind, channel_id: &str) {
-    if let Err(e) = store.record_watch(source_id, kind.into(), channel_id) {
-        log::warn!("could not record history: {e}");
-    }
-}
-
 fn account_setting(key: &str) -> String {
     format!("apple.account.{key}")
 }
@@ -45,6 +39,17 @@ impl FluxEngine {
         fut: impl Future<Output = Result<T, FluxError>> + Send + 'static,
     ) -> Result<T, FluxError> {
         self.handle.spawn(fut).await.map_err(|e| FluxError::Internal { message: e.to_string() })?
+    }
+
+    /// Add to the watch history in the background: the write waits while a catalog or guide
+    /// import runs, and playback must not.
+    fn record_watch(&self, source_id: i64, kind: ContentKind, channel_id: String) {
+        let core = self.core.clone();
+        self.handle.spawn_blocking(move || {
+            if let Err(e) = core.store().record_watch(source_id, kind.into(), &channel_id) {
+                log::warn!("could not record history: {e}");
+            }
+        });
     }
 
     fn source_info(&self, id: i64) -> Result<SourceInfo, FluxError> {
@@ -141,7 +146,11 @@ impl FluxEngine {
             let id = match existing {
                 Some(s) => {
                     let changed_origin = s.url != new.url || s.username != new.username || s.kind != new.kind;
-                    store.update_source(s.id, &new)?;
+                    // This runs each time the app becomes active. Don't write (and wait for a
+                    // running import) when nothing changed.
+                    if changed_origin || s.name != new.name || s.epg_url != new.epg_url {
+                        store.update_source(s.id, &new)?;
+                    }
                     if changed_origin {
                         // Different server or login: the cached catalog is someone else's.
                         store.replace_catalog(
@@ -362,7 +371,7 @@ impl FluxEngine {
         if live && let Some(url) = self.core.live_hls_url(source_id, &channel_id)? {
             // Free the single upstream connection for AVPlayer.
             self.media.stop();
-            record_watch(store, source_id, kind, &channel_id);
+            self.record_watch(source_id, kind, channel_id);
             return Ok(Playback { url, live, channel: channel.into(), can_relay: true });
         }
         let upstream = self.core.stream_url(source_id, kind.into(), &channel_id)?;
@@ -380,7 +389,7 @@ impl FluxEngine {
                 .block_on(self.media.prepare_vod(upstream, &ext))
                 .map_err(|message| FluxError::Invalid { message })?
         };
-        record_watch(store, source_id, kind, &channel_id);
+        self.record_watch(source_id, kind, channel_id);
         Ok(Playback { url, live, channel: channel.into(), can_relay: false })
     }
 

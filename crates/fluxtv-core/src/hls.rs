@@ -24,6 +24,8 @@ const MIN_SEGMENT_SECS: f64 = 1.5;
 const MAX_TARGET_SECS: f64 = 12.0;
 /// Target used before the GOP length is known (and for audio-only streams).
 const DEFAULT_TARGET_SECS: f64 = 2.0;
+/// How far a frame may display before the keyframe it follows in the stream (open GOPs).
+const MAX_REORDER_SECS: f64 = 2.0;
 const STARTUP_SEGMENTS: usize = 3;
 const STARTUP_AUDIO_SECS: f64 = 1.0;
 
@@ -307,6 +309,12 @@ impl Segmenter {
             }
             return;
         };
+        // Open GOPs: B-frames sent after a keyframe can display before it. Later keyframes
+        // never do, so a keyframe with an earlier timestamp is still a reset.
+        let behind = (start.wrapping_sub(pts) & PTS_MASK) as f64 / PTS_HZ;
+        if !key && behind > 0.0 && behind <= MAX_REORDER_SECS {
+            return;
+        }
         let elapsed = pts.wrapping_sub(start) & PTS_MASK;
         let secs = elapsed as f64 / PTS_HZ;
         let limit = self.target.unwrap_or(MAX_TARGET_SECS);
@@ -831,6 +839,29 @@ mod tests {
             out.extend(s.take_segments());
         }
         (s, out)
+    }
+
+    #[test]
+    fn open_gop_reordering_is_not_a_timestamp_reset() {
+        // Decode order I B B P B B P...: the first two B-frames display before the I-frame.
+        // The clock wraps during the stream, and jumps back 1 s after ten GOPs.
+        let mut m = Mux::new();
+        let first = PTS_MASK - 5 * 90_000;
+        for gop in 0..20u64 {
+            m.pat();
+            m.pmt(0x0f, &[]);
+            let base = first + gop * 50 * 3600 - if gop >= 10 { 3 * 90_000 } else { 0 };
+            for k in 0..50u64 {
+                let pts = if k % 3 == 0 { base + (k + 2) * 3600 } else { base + k * 3600 - 3600 };
+                m.pes(VIDEO, pts & PTS_MASK, k == 0, k == 0);
+            }
+        }
+        let (_, segs) = segment_all(&m.out, 1316);
+        assert_eq!(segs.iter().filter(|s| s.discontinuity).count(), 1, "only the real reset");
+        for s in segs.iter().filter(|s| s.sequence != 9) {
+            assert!((s.duration - 2.0).abs() < 1e-9, "duration {}", s.duration);
+            assert!(s.data.len() > 50 * 2 * TS_PACKET, "segment lost frames: {} bytes", s.data.len());
+        }
     }
 
     #[test]
