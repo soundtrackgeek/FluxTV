@@ -102,19 +102,20 @@ pub async fn refresh_source(app: AppHandle, state: State<'_, AppState>, source_i
                 RefreshEvent { source_id, stage: stage.into(), message: e.to_string() },
             );
         };
-        let mut catalog_ok = true;
+        let mut has_catalog = true;
         if do_catalog {
             match core.refresh_catalog(source_id, progress.clone()).await {
                 Ok(_) => {
                     let _ = app.emit("catalog-updated", source_id);
                 }
                 Err(e) => {
-                    catalog_ok = false;
+                    // Cached channels still need an up-to-date guide.
+                    has_catalog = core.store().channel_count(source_id, ContentKind::Live).is_ok_and(|n| n > 0);
                     fail("catalog", e);
                 }
             }
         }
-        if do_epg && catalog_ok {
+        if do_epg && has_catalog {
             match core.refresh_epg(source_id, progress).await {
                 Ok(_) => {
                     let _ = app.emit("epg-updated", source_id);

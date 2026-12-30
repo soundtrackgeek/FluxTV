@@ -410,6 +410,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_movies_do_not_block_live_channels() {
+        let (url, server) = provider(vec![
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", r#"[{"stream_id":1,"name":"Old channel"}]"#),
+            ("action=get_vod_categories", r#"[{"category_id":"5","category_name":"Films"}]"#),
+            ("action=get_vod_streams", r#"[{"stream_id":2,"name":"Movie","category_id":"5"}]"#),
+            ("action=get_live_categories", "[]"),
+            ("action=get_live_streams", r#"[{"stream_id":1,"name":"New channel"}]"#),
+            ("action=get_vod_categories", r#"[{"category_id":"6","category_name":"Other"}]"#),
+            ("action=get_vod_streams", "[]"),
+        ]).await;
+        let core = FluxCore::with_store(Store::open_in_memory().unwrap()).unwrap();
+        let id = source(&core, SourceKind::Xtream, url);
+        let progress: ProgressFn = Arc::new(|_| {});
+        core.refresh_catalog(id, progress.clone()).await.unwrap();
+        core.refresh_catalog(id, progress).await.unwrap();
+        assert_eq!(core.store().channel(id, ContentKind::Live, "1").unwrap().name, "New channel");
+        assert_eq!(core.store().channel(id, ContentKind::Movie, "2").unwrap().name, "Movie");
+        let categories = core.store().categories(id, ContentKind::Movie).unwrap();
+        assert_eq!(categories.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Films"]);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_guide_keeps_the_cached_guide_and_stays_stale() {
+        for body in ["", "<html><body>busy</body></html>", "<tv></tv>"] {
+            let (url, server) = provider(vec![("/xmltv.php", body)]).await;
+            let core = FluxCore::with_store(Store::open_in_memory().unwrap()).unwrap();
+            let id = source(&core, SourceKind::Xtream, url);
+            let start = now();
+            core.store().import_epg(id, 0, |sink| {
+                sink.programme(&Programme {
+                    channel: "a".into(), start, stop: start + 3600, title: "Show".into(), subtitle: None,
+                    description: None, category: None, icon: None, episode: None,
+                });
+                Ok(())
+            }).unwrap();
+            let updated = core.store().source(id).unwrap().epg_updated_at;
+            assert!(core.refresh_epg(id, Arc::new(|_| {})).await.is_err(), "accepted {body:?}");
+            assert_eq!(core.store().epg_stats(id).unwrap(), (0, 1));
+            assert_eq!(core.store().source(id).unwrap().epg_updated_at, updated);
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn empty_m3u_refresh_keeps_catalog_and_discovered_guide() {
         let (url, server) = provider(vec![
             ("/playlist", "#EXTM3U url-tvg=\"http://guide.invalid/empty\"\n"),

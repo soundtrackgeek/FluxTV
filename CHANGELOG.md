@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.2] - 2026-12-30
+
+### Fixed
+
+- Keep the cached TV guide when the provider returns an empty guide or an error page, and try again
+  at the next refresh instead of 12 hours later.
+- Update live channels when the provider returns no movies or series (the cached ones are kept), and
+  update the guide even when the channel refresh fails.
+- Open the Apple guide at the current time. A day or time you picked is kept for ten minutes after leaving it.
+- Refresh an account on Apple devices that was selected while another account was refreshing.
+- Try channel logos and posters again after five minutes when a network problem stopped them from loading.
+- Show movie titles below the posters on Apple TV.
+- Outline the focused programme in the Apple TV guide.
+
 ## [0.7.1] - 2026-12-30
 
 ### Fixed

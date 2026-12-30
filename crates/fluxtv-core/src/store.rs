@@ -490,12 +490,14 @@ impl Store {
             // Check the cached kinds and replace them under the same write lock.
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut credential_writes = None;
+            let mut kinds = kinds.to_vec();
             if let CatalogUpdate::Refresh { discovered_epg } = update {
                 if channels.is_empty() {
                     return Err(Error::Parse("the provider returned an empty catalog".into()));
                 }
                 let incoming_kinds: std::collections::HashSet<_> =
                     channels.iter().map(|channel| channel.kind).collect();
+                let mut kept = Vec::new();
                 for kind in kinds.iter().filter(|kind| !incoming_kinds.contains(kind)) {
                     let had_channels: bool = tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM channels WHERE source_id = ?1 AND kind = ?2)",
@@ -503,19 +505,22 @@ impl Store {
                         |row| row.get(0),
                     )?;
                     if had_channels {
-                        let label = match kind {
-                            ContentKind::Live => "live channels",
-                            ContentKind::Movie => "movies",
-                            ContentKind::Series => "series",
-                        };
-                        return Err(Error::Parse(format!("the provider returned no {label}; the cached catalog was kept")));
+                        if *kind == ContentKind::Live {
+                            return Err(Error::Parse(
+                                "the provider returned no live channels; the cached catalog was kept".into(),
+                            ));
+                        }
+                        // Missing movies must not keep live channels from updating.
+                        log::warn!("the provider returned no {} items; keeping the cached ones", kind.as_str());
+                        kept.push(*kind);
                     }
                 }
+                kinds.retain(|kind| !kept.contains(kind));
                 if let Some(url) = discovered_epg {
                     credential_writes = self.write_discovered_guide(&tx, source_id, Some(url))?;
                 }
             }
-            for k in kinds {
+            for k in &kinds {
                 tx.execute("DELETE FROM categories WHERE source_id = ?1 AND kind = ?2", params![source_id, k.as_str()])?;
                 tx.execute("DELETE FROM channels WHERE source_id = ?1 AND kind = ?2", params![source_id, k.as_str()])?;
             }
@@ -523,7 +528,7 @@ impl Store {
                 let mut ins = tx.prepare(
                     "INSERT OR IGNORE INTO categories(source_id, kind, id, name, position) VALUES (?1, ?2, ?3, ?4, ?5)",
                 )?;
-                for (i, cat) in categories.iter().enumerate() {
+                for (i, cat) in categories.iter().enumerate().filter(|(_, cat)| kinds.contains(&cat.kind)) {
                     ins.execute(params![source_id, cat.kind.as_str(), cat.id, cat.name, i as i64])?;
                 }
                 let mut ins = tx.prepare(
@@ -752,13 +757,19 @@ impl Store {
 
     /// Import a guide. `feed` receives an `EpgSink` to push channels/programmes into; everything
     /// happens in one transaction so readers never see a half-imported guide.
-    /// Programmes that ended before `keep_after` are dropped.
+    /// Programmes that ended before `keep_after` are dropped. A guide without programmes is
+    /// rejected while the cached one still has upcoming programmes.
     pub fn import_epg<F>(&self, source_id: i64, keep_after: i64, feed: F) -> Result<(usize, usize)>
     where
         F: FnOnce(&mut EpgSink<'_>) -> Result<()>,
     {
         self.with_bulk_conn(|c| {
-            let tx = c.transaction()?;
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let had_guide: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM programmes WHERE source_id = ?1 AND stop > ?2)",
+                params![source_id, now()],
+                |r| r.get(0),
+            )?;
             tx.execute("DELETE FROM epg_channels WHERE source_id = ?1", [source_id])?;
             tx.execute("DELETE FROM programmes WHERE source_id = ?1", [source_id])?;
             let (channels, programmes) = {
@@ -782,6 +793,9 @@ impl Store {
                 }
                 (sink.channels, sink.programmes)
             };
+            if programmes == 0 && had_guide {
+                return Err(Error::Parse("the provider returned an empty guide; the cached guide was kept".into()));
+            }
             tx.execute("UPDATE sources SET epg_updated_at = ?2 WHERE id = ?1", params![source_id, now()])?;
             tx.commit()?;
             Ok((channels, programmes))

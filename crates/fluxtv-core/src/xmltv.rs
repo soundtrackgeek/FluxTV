@@ -8,7 +8,7 @@ use std::io::BufRead;
 use quick_xml::{Reader, XmlVersion};
 use quick_xml::events::{BytesStart, Event};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::models::{EpgChannel, Programme};
 use crate::time::parse_xmltv_time;
 
@@ -52,7 +52,8 @@ pub enum XmltvItem {
 /// Parse an XMLTV document, invoking `on_item` for each channel and programme.
 ///
 /// Programmes with unparseable times are skipped. The first title/description wins when a
-/// programme carries several languages.
+/// programme carries several languages. A document without a `<tv>` element is an error:
+/// overloaded providers answer with an empty body or an HTML page.
 pub fn parse<R: BufRead>(
     input: R,
     mut on_item: impl FnMut(XmltvItem),
@@ -65,6 +66,7 @@ pub fn parse<R: BufRead>(
     let mut programme: Option<Programme> = None;
     let mut field = Field::None;
     let mut text = String::new();
+    let mut is_guide = false;
 
     loop {
         let event = reader.read_event_into(&mut buf)?;
@@ -72,6 +74,7 @@ pub fn parse<R: BufRead>(
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let is_empty = matches!(event, Event::Empty(_));
                 match e.name().as_ref() {
+                    "tv" => is_guide = true,
                     "channel" => {
                         if let Some(id) = attr(e, "id") {
                             let ch = EpgChannel { id, ..Default::default() };
@@ -194,6 +197,9 @@ pub fn parse<R: BufRead>(
             _ => {}
         }
         buf.clear();
+    }
+    if !is_guide {
+        return Err(Error::Parse("the provider did not return a TV guide".into()));
     }
     Ok(())
 }

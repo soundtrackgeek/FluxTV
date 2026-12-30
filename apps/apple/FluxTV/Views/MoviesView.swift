@@ -51,9 +51,7 @@ struct MovieCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 poster
-                #if os(iOS)
-                Text(movie.displayName).font(.caption).lineLimit(2).foregroundStyle(.primary)
-                #endif
+                Text(movie.displayName).font(.caption).lineLimit(2, reservesSpace: true).foregroundStyle(.primary)
             }
         }
         #if os(tvOS)

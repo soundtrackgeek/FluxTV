@@ -236,6 +236,8 @@ final class AppModel {
             sources[i] = s
         }
         catalogVersion += 1
+        // Another account was selected meanwhile, and its own refresh was skipped.
+        if source?.id != id { await refreshIfNeeded() }
     }
 
     // ----- countries -----------------------------------------------------------------------

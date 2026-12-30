@@ -240,11 +240,20 @@ impl FluxEngine {
         let result = self
             .spawn(async move {
                 let mut outcome = RefreshOutcome::default();
+                let mut catalog_error = None;
                 if do_catalog {
-                    let r = core.refresh_catalog(source_id, progress.clone()).await?;
-                    core.store().set_setting(&format!("apple.stale.{source_id}"), None)?;
-                    outcome.catalog_refreshed = true;
-                    outcome.channels = r.channels as u64;
+                    match core.refresh_catalog(source_id, progress.clone()).await {
+                        Ok(r) => {
+                            core.store().set_setting(&format!("apple.stale.{source_id}"), None)?;
+                            outcome.catalog_refreshed = true;
+                            outcome.channels = r.channels as u64;
+                        }
+                        // The cached channels still need an up-to-date guide.
+                        Err(e) if core.store().channel_count(source_id, fluxtv_core::ContentKind::Live)? > 0 => {
+                            catalog_error = Some(e);
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
                 }
                 if do_guide {
                     // A broken guide shouldn't hide a working catalog.
@@ -255,6 +264,9 @@ impl FluxEngine {
                         }
                         Err(e) => outcome.guide_error = Some(e.to_string()),
                     }
+                }
+                if let Some(e) = catalog_error {
+                    return Err(e.into());
                 }
                 Ok(outcome)
             })

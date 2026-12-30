@@ -29,6 +29,7 @@ struct GuideRequest: Hashable {
 
 struct GuideView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @State private var categories: [Category] = []
     @AppStorage("guideSelection") private var selection = GuideView.favoritesTag
     @State private var channels: [Channel] = []
@@ -42,6 +43,11 @@ struct GuideView: View {
     @State private var day = Date.now
     @State private var jumpTime = Date.now
     @State private var navigationDate: Date?
+    /// The guide shows the current time rather than a day or time the user picked.
+    @State private var followsNow = true
+    /// When the guide was last left; a picked time is forgotten after a while.
+    @State private var leftAt: Date?
+    private static let keepPickedTime: TimeInterval = 600
 
     nonisolated static let favoritesTag = "\u{1}favorites"
 
@@ -80,6 +86,12 @@ struct GuideView: View {
             .sheet(item: $selected) { s in
                 ProgrammeDetailView(channel: s.channel, programme: s.programme, channels: channels)
             }
+        }
+        .onDisappear { leftAt = .now }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { leftAt = .now }
+            // Apple TV keeps the app suspended for days with the guide open.
+            if phase == .active, let leftAt, Date.now.timeIntervalSince(leftAt) > Self.keepPickedTime { restorePosition() }
         }
         .task(id: "\(app.source?.id ?? 0)|\(app.catalogVersion)") { await loadCategories() }
         .task(id: "\(app.source?.id ?? 0)|\(selection)|\(app.catalogVersion)|\(app.favoritesVersion)") { await loadChannels() }
@@ -121,7 +133,7 @@ struct GuideView: View {
             #endif
             Button { changeDay(1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Next day")
-            Button("Now") { jump(to: .now) }
+            Button("Now") { jumpToNow() }
         }
     }
 
@@ -191,7 +203,7 @@ struct GuideView: View {
             .onChange(of: navigationDate) { _, date in
                 if let date { horizontalPosition.scrollTo(x: max(0, x(Int64(date.timeIntervalSince1970)) - 30 * pointsPerMinute)) }
             }
-            .onAppear { jump(to: navigationDate ?? .now) }
+            .onAppear { restorePosition() }
         }
     }
 
@@ -242,7 +254,21 @@ struct GuideView: View {
         }
     }
 
+    private func jumpToNow() {
+        jumpTime = .now
+        jump(to: .now)
+        followsNow = true
+    }
+
+    /// Back in the guide, or its channels were reloaded: keep a picked time only for a while.
+    private func restorePosition() {
+        let expired = leftAt.map { Date.now.timeIntervalSince($0) > Self.keepPickedTime } ?? false
+        leftAt = nil
+        if !followsNow, !expired, let navigationDate { jump(to: navigationDate) } else { jumpToNow() }
+    }
+
     private func jump(to date: Date) {
+        followsNow = false
         timeline = GuideTimeline(around: Int64(date.timeIntervalSince1970))
         horizontalOffset = max(0, x(Int64(date.timeIntervalSince1970)) - 30 * pointsPerMinute)
         range = timeline.visibleRange(offset: horizontalOffset, width: viewportWidth - channelWidth, pointsPerMinute: pointsPerMinute)
@@ -350,7 +376,8 @@ private struct GuideProgrammeRow: View {
                 ForEach(programmes.filter { $0.stop > max(request.from, timeline.from) && $0.start < min(request.to, timeline.to) }) { programme in
                     let start = max(programme.start, timeline.from)
                     let stop = min(programme.stop, timeline.to)
-                    ProgrammeCell(programme: programme, width: max(2, x(stop) - x(start)), height: rowHeight) { select(programme) }
+                    ProgrammeCell(programme: programme, width: max(2, x(stop) - x(start)), height: rowHeight,
+                                  isFocused: focused == programme.id) { select(programme) }
                         .focused($focused, equals: programme.id)
                         .offset(x: x(start))
                 }
@@ -400,10 +427,10 @@ func programmeCategoryColor(_ category: String?) -> Color {
 }
 
 private struct ProgrammeCell: View {
-    @Environment(\.isFocused) private var isFocused
     let programme: Programme
     let width: CGFloat
     let height: CGFloat
+    let isFocused: Bool
     let action: () -> Void
 
     var body: some View {

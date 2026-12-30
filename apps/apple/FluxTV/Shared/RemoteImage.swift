@@ -2,13 +2,16 @@ import SwiftUI
 import UIKit
 
 /// In-memory cache of decoded, downsampled images. Channel logos are tiny but numerous, and
-/// many providers' logo links are dead, so failures are remembered too.
+/// many providers' logo links are dead, so failures are remembered too: for the session when
+/// the server has no such image, briefly when it could not be reached.
 final class ImageCache: @unchecked Sendable {
     static let shared = ImageCache()
 
     private let images = NSCache<NSString, UIImage>()
     private let lock = NSLock()
-    private var failed = Set<String>()
+    /// When a failed URL may be tried again.
+    private var failed: [String: Date] = [:]
+    private static let retryDelay: TimeInterval = 300
     private let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
@@ -27,7 +30,7 @@ final class ImageCache: @unchecked Sendable {
     }
 
     func hasFailed(_ url: String) -> Bool {
-        lock.withLock { failed.contains(url) }
+        lock.withLock { failed[url].map { $0 > .now } ?? false }
     }
 
     func load(_ url: String, maxPixel: CGFloat) async -> UIImage? {
@@ -35,18 +38,25 @@ final class ImageCache: @unchecked Sendable {
         guard !hasFailed(url), let u = URL(string: url), u.scheme?.hasPrefix("http") == true else { return nil }
         do {
             let (data, response) = try await session.data(from: u)
-            guard (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
-                  let image = UIImage(data: data)
-            else { throw URLError(.cannotDecodeContentData) }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            guard status < 400, let image = UIImage(data: data) else {
+                let temporary = status >= 500 || status == 408 || status == 429
+                markFailed(url, until: temporary ? .now + Self.retryDelay : .distantFuture)
+                return nil
+            }
             let scaled = await image.byPreparingThumbnail(ofSize: fit(image.size, maxPixel)) ?? image
             images.setObject(scaled, forKey: url as NSString, cost: Int(scaled.size.width * scaled.size.height * 4))
             return scaled
         } catch {
             if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
-                _ = lock.withLock { failed.insert(url) }
+                markFailed(url, until: .now + Self.retryDelay)
             }
             return nil
         }
+    }
+
+    private func markFailed(_ url: String, until date: Date) {
+        lock.withLock { failed[url] = date }
     }
 
     private func fit(_ size: CGSize, _ maxPixel: CGFloat) -> CGSize {

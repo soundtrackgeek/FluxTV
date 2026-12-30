@@ -58,7 +58,8 @@ A fast IPTV player built on a **shared Rust core**, with native front ends per p
   then restores its normal rebuffering wait. Reconnects allow normal analysis for unusual streams.
 - Credentials never reach the web UI: playback goes through a local proxy on `127.0.0.1` with random per-session URLs.
 - Catalog and guide are cached in SQLite and refreshed in the background when stale (channels: 24 h, guide: 12 h).
-- If a provider returns an empty catalog or omits a previously populated content type, FluxTV reports the failed refresh and keeps the cached catalog.
+- If a provider returns an empty catalog, no live channels or an empty guide, FluxTV reports the failed refresh and
+  keeps the cached data. If only movies or series are missing, it keeps those and updates the rest.
 
 Native codec, control and packaging checks are recorded in
 [Windows player validation](docs/windows-player-validation.md).
