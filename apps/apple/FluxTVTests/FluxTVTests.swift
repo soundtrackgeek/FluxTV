@@ -17,6 +17,17 @@ final class FormattingTests: XCTestCase {
     }
 }
 
+final class CountryTests: XCTestCase {
+    func testFlagAndSearch() {
+        let norway = Country(code: "NO", name: "Norway", searchText: "norway no nor norge norwegian", categories: [])
+        XCTAssertEqual(norway.flag, "🇳🇴")
+        XCTAssertTrue(norway.matches(""))
+        XCTAssertTrue(norway.matches("Norg"))
+        XCTAssertFalse(norway.matches("way"))
+        XCTAssertNil(Country(code: "KURD", name: "Kurdistan", searchText: "kurdistan", categories: []).flag)
+    }
+}
+
 final class EngineTests: XCTestCase {
     private func tempDatabase() -> String {
         FileManager.default.temporaryDirectory.appendingPathComponent("fluxtv-test-\(UUID().uuidString).db").path

@@ -100,6 +100,18 @@ pub struct Category {
     pub channel_count: i64,
 }
 
+/// A country and every non-empty category that belongs to it, live TV before movies.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Country {
+    /// Stable identifier; the ISO 3166 code whenever it is two letters long.
+    pub code: String,
+    pub name: String,
+    /// Normalized words a country search should match: name, codes and local names.
+    pub search_text: String,
+    pub categories: Vec<Category>,
+}
+
 /// A live channel, movie or series entry.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

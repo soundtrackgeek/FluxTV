@@ -7,7 +7,7 @@ export type Selection =
   | { type: "recent" }
   | { type: "category"; id: string; name: string };
 
-export type Screen = "browse" | "settings";
+export type Screen = "browse" | "countries" | "settings";
 export type Display = "list" | "guide";
 
 interface AppState {
@@ -18,6 +18,10 @@ interface AppState {
   query: string;
   screen: Screen;
   display: Display;
+  /** Code of the country open on the countries screen; null shows all countries. */
+  country: string | null;
+  /** Codes of favorite countries, shared by all providers. */
+  favoriteCountries: string[];
   playing: PlayInfo | null;
   /** The list the current channel was started from, for channel up/down. */
   playlist: Channel[];
@@ -35,6 +39,8 @@ interface AppState {
   setQuery: (q: string) => void;
   setScreen: (s: Screen) => void;
   setDisplay: (d: Display) => void;
+  openCountry: (code: string | null) => void;
+  toggleFavoriteCountry: (code: string) => void;
   setPlaying: (p: PlayInfo | null, playlist?: Channel[]) => void;
   setFullscreen: (f: boolean) => void;
   bumpCatalog: () => void;
@@ -46,6 +52,7 @@ interface AppState {
 
 const SOURCE_KEY = "fluxtv.sourceId";
 const SELECTION_KEY = "fluxtv.selection";
+const COUNTRIES_KEY = "fluxtv.favoriteCountries";
 
 function loadSelection(): Selection {
   try {
@@ -55,6 +62,16 @@ function loadSelection(): Selection {
     /* ignore */
   }
   return { type: "favorites" };
+}
+
+function loadFavoriteCountries(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(COUNTRIES_KEY) ?? "[]");
+    if (Array.isArray(list)) return list.filter((c) => typeof c === "string");
+  } catch {
+    /* ignore */
+  }
+  return [];
 }
 
 let toastTimer: number | undefined;
@@ -67,6 +84,8 @@ export const useApp = create<AppState>((set, get) => ({
   query: "",
   screen: "browse",
   display: "list",
+  country: null,
+  favoriteCountries: loadFavoriteCountries(),
   playing: null,
   playlist: [],
   fullscreen: false,
@@ -95,6 +114,13 @@ export const useApp = create<AppState>((set, get) => ({
   setQuery: (query) => set({ query, screen: "browse" }),
   setScreen: (screen) => set({ screen }),
   setDisplay: (display) => set({ display }),
+  openCountry: (country) => set({ country, screen: "countries" }),
+  toggleFavoriteCountry: (code) => {
+    const list = get().favoriteCountries;
+    const favoriteCountries = list.includes(code) ? list.filter((c) => c !== code) : [...list, code];
+    localStorage.setItem(COUNTRIES_KEY, JSON.stringify(favoriteCountries));
+    set({ favoriteCountries });
+  },
   setPlaying: (playing, playlist) => set(playlist ? { playing, playlist } : { playing }),
   setFullscreen: (fullscreen) => set({ fullscreen }),
   bumpCatalog: () => set({ catalogVersion: get().catalogVersion + 1 }),

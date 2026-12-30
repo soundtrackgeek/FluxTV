@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Clock, Film, Search, Settings, Star, Tv, X } from "lucide-react";
+import { Clock, Film, Globe, Search, Settings, Star, Tv, X } from "lucide-react";
 import { api, type Category } from "../api";
 import { useApp } from "../store";
 import { cx, splitPrefix } from "../util";
@@ -8,7 +8,7 @@ import { RefreshStatus } from "./RefreshStatus";
 
 export function Sidebar() {
   const { sourceId, kind, selection, screen, catalogVersion, sources } = useApp();
-  const { setKind, select, setScreen, setSource } = useApp.getState();
+  const { setKind, select, setScreen, setSource, openCountry } = useApp.getState();
   const [categories, setCategories] = useState<Category[]>([]);
   const [filter, setFilter] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -78,6 +78,9 @@ export function Sidebar() {
         </button>
         <button className={cx("nav-item", active("recent") && "on")} onClick={() => select({ type: "recent" })}>
           <Clock size={16} /> Recently watched
+        </button>
+        <button className={cx("nav-item", screen === "countries" && "on")} onClick={() => openCountry(null)}>
+          <Globe size={16} /> Countries
         </button>
       </nav>
 

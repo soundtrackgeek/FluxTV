@@ -615,6 +615,11 @@ public protocol FluxEngineProtocol: AnyObject, Sendable {
     func clearHistory(sourceId: Int64) throws 
     
     /**
+     * Countries found in the category titles, each with its live TV and movie categories.
+     */
+    func countries(sourceId: Int64) throws  -> [Country]
+    
+    /**
      * Favorite ids (including channels not in the current catalog), for backups.
      */
     func favoriteIds(sourceId: Int64, kind: ContentKind) throws  -> [String]
@@ -837,6 +842,19 @@ open func clearHistory(sourceId: Int64)throws   {try rustCallWithError(FfiConver
         FfiConverterInt64.lower(sourceId),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * Countries found in the category titles, each with its live TV and movie categories.
+     */
+open func countries(sourceId: Int64)throws  -> [Country]  {
+    return try  FfiConverterSequenceTypeCountry.lift(try rustCallWithError(FfiConverterTypeFluxError_lift) {
+        uniffiCallStatus in
+    uniffi_fluxtv_ffi_fn_method_fluxengine_countries(
+            self.uniffiCloneHandle(),
+        FfiConverterInt64.lower(sourceId),uniffiCallStatus
+    )
+})
 }
     
     /**
@@ -1465,6 +1483,83 @@ public func FfiConverterTypeChannel_lift(_ buf: RustBuffer) throws -> Channel {
 #endif
 public func FfiConverterTypeChannel_lower(_ value: Channel) -> RustBuffer {
     return FfiConverterTypeChannel.lower(value)
+}
+
+
+/**
+ * A country and every non-empty category that belongs to it, live TV before movies.
+ */
+public struct Country: Equatable, Hashable {
+    /**
+     * Stable identifier; the ISO 3166 code whenever it is two letters long.
+     */
+    public var code: String
+    public var name: String
+    /**
+     * Normalized words a country search should match: name, codes and local names.
+     */
+    public var searchText: String
+    public var categories: [Category]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable identifier; the ISO 3166 code whenever it is two letters long.
+         */code: String, name: String, 
+        /**
+         * Normalized words a country search should match: name, codes and local names.
+         */searchText: String, categories: [Category]) {
+        self.code = code
+        self.name = name
+        self.searchText = searchText
+        self.categories = categories
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Country: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCountry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Country {
+        return
+            try Country(
+                code: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                searchText: FfiConverterString.read(from: &buf), 
+                categories: FfiConverterSequenceTypeCategory.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Country, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.code, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.searchText, into: &buf)
+        FfiConverterSequenceTypeCategory.write(value.categories, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCountry_lift(_ buf: RustBuffer) throws -> Country {
+    return try FfiConverterTypeCountry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCountry_lower(_ value: Country) -> RustBuffer {
+    return FfiConverterTypeCountry.lower(value)
 }
 
 
@@ -2861,6 +2956,31 @@ fileprivate struct FfiConverterSequenceTypeChannel: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCountry: FfiConverterRustBuffer {
+    typealias SwiftType = [Country]
+
+    public static func write(_ value: [Country], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCountry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Country] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Country]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCountry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeGuideRow: FfiConverterRustBuffer {
     typealias SwiftType = [GuideRow]
 
@@ -3059,6 +3179,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_fluxtv_ffi_checksum_method_fluxengine_clear_history() != 31816) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_fluxtv_ffi_checksum_method_fluxengine_countries() != 62211) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_fluxtv_ffi_checksum_method_fluxengine_favorite_ids() != 31686) {

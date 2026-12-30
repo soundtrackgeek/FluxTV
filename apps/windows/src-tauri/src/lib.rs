@@ -34,6 +34,7 @@ pub fn run() {
             commands::account_info,
             commands::refresh_source,
             commands::get_categories,
+            commands::get_countries,
             commands::get_channels,
             commands::get_favorites,
             commands::get_recent,

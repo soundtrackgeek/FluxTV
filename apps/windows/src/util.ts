@@ -60,3 +60,9 @@ export function initials(name: string): string {
 export function cx(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(" ");
 }
+
+/** Every query word must start one of the country's names or codes. */
+export function matchesCountry(searchText: string, query: string): boolean {
+  const words = query.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ø/g, "o").match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.every((w) => ` ${searchText}`.includes(` ${w}`));
+}

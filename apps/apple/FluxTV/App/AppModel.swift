@@ -35,6 +35,12 @@ final class AppModel {
     /// Bumped when favorites change.
     private(set) var favoritesVersion = 0
 
+    /// Codes of favorite countries, shared by all accounts. In user defaults because tvOS may
+    /// purge the database.
+    private(set) var favoriteCountries = Set(UserDefaults.standard.stringArray(forKey: "favoriteCountries") ?? []) {
+        didSet { UserDefaults.standard.set(favoriteCountries.sorted(), forKey: "favoriteCountries") }
+    }
+
     private(set) var isRefreshing = false
     private(set) var refreshProgress: RefreshProgress?
     private(set) var refreshError: String?
@@ -230,6 +236,17 @@ final class AppModel {
             sources[i] = s
         }
         catalogVersion += 1
+    }
+
+    // ----- countries -----------------------------------------------------------------------
+
+    func countries() async -> [Country] {
+        guard let id = source?.id else { return [] }
+        return (try? await run { try $0.countries(sourceId: id) }) ?? []
+    }
+
+    func toggleFavoriteCountry(_ code: String) {
+        if favoriteCountries.remove(code) == nil { favoriteCountries.insert(code) }
     }
 
     // ----- favorites -----------------------------------------------------------------------

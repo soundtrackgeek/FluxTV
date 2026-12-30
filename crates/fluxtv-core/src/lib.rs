@@ -7,10 +7,12 @@
 //! - [`xmltv`]: streaming XMLTV (EPG) parsing
 //! - [`xtream`]: Xtream Codes API client
 //! - [`hls`]: MPEG-TS → HLS repackaging for AVPlayer (Apple apps)
+//! - [`country`]: groups provider categories by country
 //! - [`search`]: name normalization and ranked search
 //! - [`store`]: SQLite cache for catalog, guide, favorites and history
 //! - [`library`]: [`FluxCore`], the high-level façade tying it all together
 
+pub mod country;
 pub mod error;
 pub mod hls;
 pub mod library;

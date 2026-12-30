@@ -50,18 +50,19 @@ struct CategoryListView: View {
                     NavigationLink(value: CatalogRoute.recent(kind)) {
                         Label("Recently Watched", systemImage: "clock.arrow.circlepath")
                     }
+                    #if os(iOS)
+                    // A tab on Apple TV; iPhone has no room for a sixth tab.
+                    if kind == .live {
+                        NavigationLink(value: CountryRoute.all) {
+                            Label("Countries", systemImage: "globe")
+                        }
+                    }
+                    #endif
                 }
             }
             Section(filter.isEmpty ? "Categories" : "Matching Categories") {
                 ForEach(filtered) { cat in
-                    NavigationLink(value: CatalogRoute.category(kind, id: cat.id, name: cat.displayName)) {
-                        LabeledContent {
-                            Text(cat.channelCount, format: .number)
-                        } label: {
-                            Text(cat.displayName).lineLimit(1)
-                            if let prefix = splitPrefix(cat.name).prefix { Text(prefix) }
-                        }
-                    }
+                    CategoryLink(category: cat)
                 }
             }
         }
@@ -77,13 +78,7 @@ struct CategoryListView: View {
                 }
             }
         }
-        .navigationDestination(for: CatalogRoute.self) { route in
-            if route.kind == .movie {
-                MovieGridView(route: route)
-            } else {
-                ChannelListView(route: route)
-            }
-        }
+        .catalogDestinations()
         .task(id: "\(app.catalogVersion)-\(app.favoritesVersion)") { await load() }
     }
 
@@ -94,6 +89,41 @@ struct CategoryListView: View {
         categories = ((try? await app.run { try $0.categories(sourceId: id, kind: kind) }) ?? []).filter { $0.channelCount > 0 }
         favoriteCount = (try? await app.run { try $0.favoriteIds(sourceId: id, kind: kind).count }) ?? 0
         loaded = true
+    }
+}
+
+/// A row that opens a category.
+struct CategoryLink: View {
+    let category: Category
+
+    var body: some View {
+        NavigationLink(value: CatalogRoute.category(category.kind, id: category.id, name: category.displayName)) {
+            LabeledContent {
+                Text(category.channelCount, format: .number)
+            } label: {
+                Text(category.displayName).lineLimit(1)
+                if let prefix = splitPrefix(category.name).prefix { Text(prefix) }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Destinations for catalog and country links. Apply once, to the root of a navigation stack.
+    func catalogDestinations() -> some View {
+        navigationDestination(for: CatalogRoute.self) { route in
+            if route.kind == .movie {
+                MovieGridView(route: route)
+            } else {
+                ChannelListView(route: route)
+            }
+        }
+        .navigationDestination(for: CountryRoute.self) { route in
+            switch route {
+            case .all: CountriesView()
+            case .country(let code, let name): CountryView(code: code, name: name)
+            }
+        }
     }
 }
 

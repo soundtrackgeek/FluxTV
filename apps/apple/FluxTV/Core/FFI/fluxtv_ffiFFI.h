@@ -283,6 +283,11 @@ RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_channels(uint64_t ptr, int64_t
 void uniffi_fluxtv_ffi_fn_method_fluxengine_clear_history(uint64_t ptr, int64_t source_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_COUNTRIES
+#define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_COUNTRIES
+RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_countries(uint64_t ptr, int64_t source_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_FAVORITE_IDS
 #define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_FN_METHOD_FLUXENGINE_FAVORITE_IDS
 RustBuffer uniffi_fluxtv_ffi_fn_method_fluxengine_favorite_ids(uint64_t ptr, int64_t source_id, RustBuffer kind, RustCallStatus *_Nonnull out_status
@@ -665,6 +670,12 @@ uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_channels(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_CLEAR_HISTORY
 #define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_CLEAR_HISTORY
 uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_clear_history(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_COUNTRIES
+#define UNIFFI_FFIDEF_UNIFFI_FLUXTV_FFI_CHECKSUM_METHOD_FLUXENGINE_COUNTRIES
+uint16_t uniffi_fluxtv_ffi_checksum_method_fluxengine_countries(void
     
 );
 #endif

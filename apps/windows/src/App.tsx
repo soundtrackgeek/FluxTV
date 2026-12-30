@@ -4,6 +4,7 @@ import { api, events } from "./api";
 import { useApp, useEpg } from "./store";
 import { cx } from "./util";
 import { Browse } from "./components/Browse";
+import { Countries } from "./components/Countries";
 import { NowPlaying } from "./components/NowPlaying";
 import { Player } from "./components/Player";
 import { Settings } from "./components/Settings";
@@ -82,10 +83,10 @@ export default function App() {
   const guideMode = screen === "browse" && display === "guide" && kind === "live" && !query.trim();
 
   return (
-    <div className={cx("app", guideMode && "guide-mode", screen === "settings" && "settings-mode", fullscreen && "is-fullscreen")}>
+    <div className={cx("app", guideMode && "guide-mode", screen !== "browse" && "settings-mode", fullscreen && "is-fullscreen")}>
       <Sidebar />
-      <main className="main">{screen === "settings" ? <Settings /> : <Browse />}</main>
-      <aside className={cx("stage", playing && "has-native-video", !playing && "idle", (guideMode || screen === "settings") && playing && "mini")}>
+      <main className="main">{screen === "settings" ? <Settings /> : screen === "countries" ? <Countries /> : <Browse />}</main>
+      <aside className={cx("stage", playing && "has-native-video", !playing && "idle", (guideMode || screen !== "browse") && playing && "mini")}>
         <Player />
         {!guideMode && screen === "browse" && <NowPlaying />}
       </aside>

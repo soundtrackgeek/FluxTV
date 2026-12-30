@@ -33,6 +33,9 @@ A fast IPTV player built on a **shared Rust core**, with native front ends per p
   playlist-discovered guide URLs. Existing source credentials migrate automatically on upgrade.
 - **Live TV** with categories (filterable), a virtualized channel list that handles 50,000+ channels, and live
   "now playing" info with progress bars.
+- **Countries**: search for a country, mark it as a favorite, and open it to see all its live TV and movie
+  categories in one place. Countries are worked out from the category titles (`UK| SPORTS`, `NORWAY HD & HEVC`,
+  `AR| EGYPT`), including prefixes that aren't ISO codes. Categories that fit no country stay in the normal list.
 - **Movies (VOD)** from Xtream providers, with seeking.
 - **Fast search** across all channels (~20 ms for 55k names). Matching ignores case, accents and the
   superscript tags providers love (`ᴴᴰ`, `ᴿᴬᵂ`, `ᵁᴴᴰ`), so `nrk1 raw` finds `GOLD| NRK1 ᴿᴬᵂ`.
@@ -82,6 +85,8 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
 - **Accounts live in the Keychain** (never in the database). They are iCloud Keychain items, so an
   account added on iPhone also appears on Apple TV, where typing a password with the remote is painful.
 - **Live TV** by category, favorites and recently watched, with now-playing info and progress bars.
+- **Countries**: a tab on Apple TV, and a row at the top of Live TV on iPhone and iPad. Search for a country,
+  open it to see all its live TV and movie categories, and press and hold it to keep it in favorites at the top.
 - **Provider HLS first**: Xtream live channels open the provider's own `.m3u8` playlist in AVPlayer,
   because many panels serve it even when they advertise only `ts`. If it fails or shows no picture
   within 15 seconds, FluxTV switches to the local MPEG-TS relay below. After that, it uses the
@@ -118,6 +123,7 @@ crates/fluxtv-core/        Shared, platform-independent Rust core
   src/m3u.rs               M3U / M3U Plus parser
   src/xmltv.rs             Streaming XMLTV parser (gzip aware)
   src/xtream.rs            Xtream Codes API client
+  src/country.rs           Groups provider categories by country
   src/search.rs            Normalization and ranked search
   src/store.rs             SQLite cache: catalog, EPG, favorites, history, settings
   src/library.rs           FluxCore façade: add/refresh sources, stream URLs
@@ -224,7 +230,7 @@ xcodebuild -project FluxTV.xcodeproj -scheme "FluxTV tvOS" -destination 'generic
 Debug builds accept launch environment variables for simulator testing (ignored in release builds):
 `FLUXTV_SEED_SERVER`, `FLUXTV_SEED_USERNAME` and `FLUXTV_SEED_PASSWORD` add an Xtream account on a fresh
 install, and `FLUXTV_DEBUG_AUTOPLAY=<search>` starts the best live match (handy on Apple TV simulators).
-`FLUXTV_DEBUG_TAB=guide` opens the guide directly (also accepts `live`, `movies`, `search`, or `settings`).
+`FLUXTV_DEBUG_TAB=guide` opens the guide directly (also accepts `live`, `movies`, `search`, `settings`, or `countries` on tvOS).
 With `simctl`, prefix them with `SIMCTL_CHILD_`.
 
 App icons are generated from the logo geometry:

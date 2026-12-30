@@ -47,6 +47,9 @@ struct RootView: View {
 
 enum AppTab: String, Hashable {
     case live, movies, guide, search, settings
+    #if os(tvOS)
+    case countries
+    #endif
 }
 
 struct MainTabs: View {
@@ -58,6 +61,11 @@ struct MainTabs: View {
             Tab("Live TV", systemImage: "tv", value: AppTab.live) {
                 NavigationStack { CategoryListView(kind: .live).navigationTitle("Live TV") }
             }
+            #if os(tvOS)
+            Tab("Countries", systemImage: "globe", value: AppTab.countries) {
+                NavigationStack { CountriesView().catalogDestinations() }
+            }
+            #endif
             Tab("Movies", systemImage: "film", value: AppTab.movies) {
                 NavigationStack { CategoryListView(kind: .movie).navigationTitle("Movies") }
             }

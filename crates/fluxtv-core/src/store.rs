@@ -560,6 +560,13 @@ impl Store {
         Ok(rows)
     }
 
+    /// Countries found in the category titles, each with its live TV and movie categories.
+    pub fn countries(&self, source_id: i64) -> Result<Vec<Country>> {
+        let mut categories = self.categories(source_id, ContentKind::Live)?;
+        categories.extend(self.categories(source_id, ContentKind::Movie)?);
+        Ok(crate::country::group_by_country(categories))
+    }
+
     pub fn channels_in_category(&self, source_id: i64, kind: ContentKind, category_id: &str) -> Result<Vec<Channel>> {
         let conn = self.conn();
         let sql = format!(

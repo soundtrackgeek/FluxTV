@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use fluxtv_core::{
-    AccountInfo, Category, Channel, ContentKind, FluxCore, GuideRow, NewSource, NowNext, Progress, ProgressFn, Source,
+    AccountInfo, Category, Channel, ContentKind, Country, FluxCore, GuideRow, NewSource, NowNext, Progress, ProgressFn, Source,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -134,6 +134,11 @@ pub async fn refresh_source(app: AppHandle, state: State<'_, AppState>, source_i
 #[tauri::command]
 pub async fn get_categories(state: State<'_, AppState>, source_id: i64, kind: ContentKind) -> CmdResult<Vec<Category>> {
     state.core.store().categories(source_id, kind).map_err(err)
+}
+
+#[tauri::command]
+pub async fn get_countries(state: State<'_, AppState>, source_id: i64) -> CmdResult<Vec<Country>> {
+    state.core.store().countries(source_id).map_err(err)
 }
 
 #[tauri::command]

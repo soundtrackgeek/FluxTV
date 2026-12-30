@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-30
+
+### Added
+
+- Countries page on Apple TV, iPhone, iPad and Windows. Search for a country, mark it as a favorite,
+  and open it to see all its live TV and movie categories. The shared core works out the country from
+  category titles, using names (`SWEDEN HD & HEVC`), prefixes (`UK| SPORTS`) and, for prefixes that
+  aren't ISO codes, the other categories with the same prefix (`IS| ISRAEL HD` explains `IS| YES BOXES`).
+
 ## [0.6.5] - 2026-11-22
 
 ### Fixed

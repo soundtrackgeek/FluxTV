@@ -271,6 +271,11 @@ impl FluxEngine {
         Ok(self.core.store().categories(source_id, kind.into())?.into_iter().map(Into::into).collect())
     }
 
+    /// Countries found in the category titles, each with its live TV and movie categories.
+    pub fn countries(&self, source_id: i64) -> Result<Vec<Country>, FluxError> {
+        Ok(self.core.store().countries(source_id)?.into_iter().map(Into::into).collect())
+    }
+
     pub fn channels(&self, source_id: i64, kind: ContentKind, category_id: String) -> Result<Vec<Channel>, FluxError> {
         Ok(self.core.store().channels_in_category(source_id, kind.into(), &category_id)?.into_iter().map(Into::into).collect())
     }

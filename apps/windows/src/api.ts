@@ -33,6 +33,15 @@ export interface Category {
   channelCount: number;
 }
 
+/** A country and its non-empty categories, live TV before movies. */
+export interface Country {
+  code: string;
+  name: string;
+  /** Normalized names and codes to search in. */
+  searchText: string;
+  categories: Category[];
+}
+
 export interface Channel {
   id: string;
   kind: ContentKind;
@@ -117,6 +126,7 @@ export const api = {
   refreshSource: (sourceId: number, force: boolean) => invoke<boolean>("refresh_source", { sourceId, force }),
 
   categories: (sourceId: number, kind: ContentKind) => invoke<Category[]>("get_categories", { sourceId, kind }),
+  countries: (sourceId: number) => invoke<Country[]>("get_countries", { sourceId }),
   channels: (sourceId: number, kind: ContentKind, categoryId: string) =>
     invoke<Channel[]>("get_channels", { sourceId, kind, categoryId }),
   favorites: (sourceId: number, kind: ContentKind) => invoke<Channel[]>("get_favorites", { sourceId, kind }),

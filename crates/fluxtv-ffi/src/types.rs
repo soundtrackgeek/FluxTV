@@ -213,6 +213,28 @@ impl From<core::Category> for Category {
     }
 }
 
+/// A country and every non-empty category that belongs to it, live TV before movies.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Country {
+    /// Stable identifier; the ISO 3166 code whenever it is two letters long.
+    pub code: String,
+    pub name: String,
+    /// Normalized words a country search should match: name, codes and local names.
+    pub search_text: String,
+    pub categories: Vec<Category>,
+}
+
+impl From<core::Country> for Country {
+    fn from(c: core::Country) -> Self {
+        Self {
+            code: c.code,
+            name: c.name,
+            search_text: c.search_text,
+            categories: c.categories.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// A live channel or movie. The stream URL is deliberately absent (it embeds credentials).
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Channel {
