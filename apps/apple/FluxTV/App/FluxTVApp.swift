@@ -52,16 +52,23 @@ struct RootView: View {
 enum AppTab: String, Hashable {
     case live, movies, guide, search, settings
     #if os(tvOS)
-    case countries
+    case home, countries
     #endif
 }
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var app
+    #if os(tvOS)
+    @SceneStorage("selectedTab") private var tab: AppTab = .home
+    #else
     @SceneStorage("selectedTab") private var tab: AppTab = .live
+    #endif
 
     var body: some View {
         TabView(selection: $tab) {
+            #if os(tvOS)
+            Tab("Home", systemImage: "house", value: AppTab.home) { HomeView() }
+            #endif
             Tab("Live TV", systemImage: "tv", value: AppTab.live) {
                 NavigationStack { CategoryListView(kind: .live).navigationTitle("Live TV") }
             }

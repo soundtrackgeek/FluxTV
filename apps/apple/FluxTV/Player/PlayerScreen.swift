@@ -33,7 +33,7 @@ struct PlayerStatusOverlay: View {
                 .frame(maxWidth: 560)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
                 .padding()
-            } else if player.isLoading {
+            } else if player.isLoading, !player.isSkipping {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large).tint(.white)
                     if let channel = player.channel {
@@ -241,6 +241,24 @@ struct PlayerScreen: View {
     }
 }
 
+/// Shown while flipping to another channel, until its stream is ready.
+struct ChannelInterstitial: View {
+    let channel: Channel
+    let nowNext: NowNext?
+
+    var body: some View {
+        VStack(spacing: 24) {
+            ChannelLogo(channel: channel, size: 200)
+            Text(channel.displayName).font(.title2.bold())
+            NowPlayingLine(nowNext: nowNext).frame(width: 500)
+            ProgressView()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
 /// Horizontal channel strip shown in the player's info panel.
 struct TVChannelStrip: View {
     let player: PlayerModel
@@ -254,9 +272,18 @@ struct TVChannelStrip: View {
                             player.switchTo(ch)
                         } label: {
                             VStack(spacing: 10) {
-                                ChannelLogo(channel: ch, size: 120)
-                                Text(ch.displayName).font(.caption).lineLimit(1).frame(width: 200)
+                                ChannelLogo(channel: ch, size: 100)
+                                HStack(spacing: 8) {
+                                    if ch.id == player.channel?.id {
+                                        Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
+                                    }
+                                    Text(ch.displayName).lineLimit(1)
+                                }
+                                .font(.caption)
+                                NowPlayingLine(nowNext: ch.epgId.flatMap { player.playlistGuide[$0] })
+                                    .frame(height: 50, alignment: .top)
                             }
+                            .frame(width: 240)
                             .padding(12)
                         }
                         .buttonStyle(.card)

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-30
+
+### Added
+
+- Home tab on Apple TV: movies to continue, what is on now in your favorites, and recently watched channels.
+- Flip through live channels with the remote on Apple TV, using the system player's channel skipping.
+- "Last Channel" in the Apple TV transport bar.
+- Movies continue where you left off on Apple TV, iPhone and iPad, with progress on the poster.
+  Press and hold a poster to play from the beginning.
+
+### Changed
+
+- The Channels tab in the Apple TV player shows what is on now and marks the current channel.
+
 ## [0.7.2] - 2026-12-30
 
 ### Fixed

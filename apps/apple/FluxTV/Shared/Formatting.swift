@@ -39,6 +39,13 @@ extension Programme: Identifiable {
     }
 }
 
+extension NowNext {
+    /// The programme on at `date`, which is `next` once `now` has ended.
+    func current(at date: Date) -> Programme? {
+        [now, next].compactMap { $0 }.first { $0.isOn(at: date) }
+    }
+}
+
 /// Split the `XX| ` or `XX: ` prefix providers put in front of channel and category names.
 func splitPrefix(_ name: String) -> (prefix: String?, rest: String) {
     var trimmed = name.trimmingCharacters(in: .whitespaces)

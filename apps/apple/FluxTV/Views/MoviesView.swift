@@ -59,7 +59,18 @@ struct MovieCard: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .contextMenu { FavoriteButton(channel: movie) }
+        .contextMenu {
+            if app.resumePoint(for: movie) != nil {
+                Button {
+                    guard let id = app.source?.id else { return }
+                    app.setResumePoint(nil, movieId: movie.id, sourceId: id)
+                    app.player.play(movie, in: list, sourceId: id)
+                } label: {
+                    Label("Play from Beginning", systemImage: "arrow.counterclockwise")
+                }
+            }
+            FavoriteButton(channel: movie)
+        }
     }
 
     /// Fixed 2:3 frame; artwork of any shape is cropped to it.
@@ -81,6 +92,14 @@ struct MovieCard: View {
                             .foregroundStyle(.white)
                             .padding(8)
                     }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let point = app.resumePoint(for: movie) {
+                    ProgressView(value: point.progress)
+                        .progressViewStyle(.linear)
+                        .padding(8)
+                        .background(.black.opacity(0.5))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))

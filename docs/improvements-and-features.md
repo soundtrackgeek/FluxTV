@@ -335,11 +335,16 @@ guide id and start time so they survive guide refreshes.
 News, Films, Kids) using `programmes.category`, and a "Starting soon" list.
 
 #### 7. Home screen
+**Status (0.8.0):** Apple TV has a Home tab with *Continue watching* (movies), *On now in favorites* and
+*Recently watched*. *Starting soon*, *Recently added movies* and the other platforms are still open.
+
 **How:** Add a landing view with these rows: *Continue watching* (movies and episodes), *On now in
 favorites* (with progress bars), *Starting soon in favorites*, *Recently added movies* (needs `added`, see
 improvement 19) and *Recently watched channels*. On tvOS, this view replaces "Live TV" as the first tab.
 
 #### 8. Resume position for movies and episodes
+**Status (0.8.0):** Movies resume on the Apple apps, stored in user defaults. Windows and episodes are still open.
+
 **How:** Add a `playback_positions(source_id, kind, id, position_s, duration_s, updated_at)` table, and
 save the position every 10 s (from AVPlayer's periodic time observer or the HTML `timeupdate` event). Offer
 "Resume from 42:10" when a movie is opened again, and count anything past 95% as watched. This also feeds

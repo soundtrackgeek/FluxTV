@@ -17,6 +17,25 @@ final class FormattingTests: XCTestCase {
     }
 }
 
+final class ResumePointTests: XCTestCase {
+    func testOnlyUnfinishedMoviesAreResumed() {
+        XCTAssertNil(ResumePoint(position: 30, duration: 6000))
+        XCTAssertNil(ResumePoint(position: 5800, duration: 6000))
+        XCTAssertNil(ResumePoint(position: 100, duration: .nan))
+        XCTAssertEqual(ResumePoint(position: 3000, duration: 6000)?.progress, 0.5)
+    }
+
+    func testKeepsTheNewestMovies() {
+        let movies = Dictionary(uniqueKeysWithValues: (0..<150).map { i in
+            ("\(i)", ResumePoint(position: 100, duration: 6000, updated: Date(timeIntervalSince1970: Double(i)))!)
+        })
+        let kept = ResumeStore.trimmed(movies)
+        XCTAssertEqual(kept.count, ResumeStore.limit)
+        XCTAssertNotNil(kept["149"])
+        XCTAssertNil(kept["49"])
+    }
+}
+
 final class CountryTests: XCTestCase {
     func testFlagAndSearch() {
         let norway = Country(code: "NO", name: "Norway", searchText: "norway no nor norge norwegian", categories: [])

@@ -113,8 +113,10 @@ AVPlayer, so they get the system player UI, Picture in Picture, AirPlay and the 
   around the viewport, with no 250-channel cap. Apple TV uses native remote focus between channels and programmes.
 - **iPhone**: video with channel info, now/next and a channel switcher in portrait; full screen in
   landscape. Background audio and Picture in Picture. iPad gets a sidebar.
-- **Apple TV**: the native full-screen player; swipe down for a **Channels** tab to zap, and
-  previous/next channel and favorite actions in the transport bar.
+- **Resume movies** where you left off. Posters show the progress; press and hold one to play from the beginning.
+- **Apple TV**: a **Home** tab with unfinished movies, what is on now in your favorites, and recent channels.
+  The native full-screen player flips channels with the remote; swipe down for a **Channels** tab with what is
+  on now. Last, previous and next channel and favorite actions are in the transport bar.
 - Catalog and guide are cached in SQLite (on Apple TV in the purgeable cache directory; favorites are
   backed up to user defaults so they survive a purge).
 
@@ -233,7 +235,7 @@ xcodebuild -project FluxTV.xcodeproj -scheme "FluxTV tvOS" -destination 'generic
 Debug builds accept launch environment variables for simulator testing (ignored in release builds):
 `FLUXTV_SEED_SERVER`, `FLUXTV_SEED_USERNAME` and `FLUXTV_SEED_PASSWORD` add an Xtream account on a fresh
 install, and `FLUXTV_DEBUG_AUTOPLAY=<search>` starts the best live match (handy on Apple TV simulators).
-`FLUXTV_DEBUG_TAB=guide` opens the guide directly (also accepts `live`, `movies`, `search`, `settings`, or `countries` on tvOS).
+`FLUXTV_DEBUG_TAB=guide` opens the guide directly (also accepts `live`, `movies`, `search`, `settings`, or `home` and `countries` on tvOS).
 With `simctl`, prefix them with `SIMCTL_CHILD_`.
 
 App icons are generated from the logo geometry:

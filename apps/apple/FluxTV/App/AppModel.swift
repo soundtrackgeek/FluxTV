@@ -41,6 +41,9 @@ final class AppModel {
         didSet { UserDefaults.standard.set(favoriteCountries.sorted(), forKey: "favoriteCountries") }
     }
 
+    /// Where movies were left, per account key and movie id.
+    private(set) var resumePoints = ResumeStore.load()
+
     private(set) var isRefreshing = false
     private(set) var refreshProgress: RefreshProgress?
     private(set) var refreshError: String?
@@ -176,6 +179,8 @@ final class AppModel {
             try AccountStore.delete(key: key)
             FavoritesBackup.remove(accountKey: key)
             if player.sourceId == sources.first(where: { $0.key == key })?.id { player.stop() }
+            // After stopping, which saves the position of the movie being played.
+            if resumePoints.removeValue(forKey: key) != nil { ResumeStore.save(resumePoints) }
             try await reloadAccounts()
             catalogVersion += 1
         } catch {
@@ -238,6 +243,39 @@ final class AppModel {
         catalogVersion += 1
         // Another account was selected meanwhile, and its own refresh was skipped.
         if source?.id != id { await refreshIfNeeded() }
+    }
+
+    // ----- resume points -------------------------------------------------------------------
+
+    func resumePoint(for movie: Channel) -> ResumePoint? {
+        guard movie.kind == .movie, let key = source?.key else { return nil }
+        return resumePoints[key]?[movie.id]
+    }
+
+    /// Unfinished movies of the current account, last watched first.
+    var unfinishedMovieIds: [String] {
+        guard let key = source?.key, let movies = resumePoints[key] else { return [] }
+        return movies.sorted { $0.value.updated > $1.value.updated }.prefix(20).map { $0.key }
+    }
+
+    /// Remember where a movie was left, or forget it with nil.
+    func setResumePoint(_ point: ResumePoint?, movieId: String, sourceId: Int64) {
+        guard let key = sources.first(where: { $0.id == sourceId })?.key else { return }
+        var movies = resumePoints[key] ?? [:]
+        guard movies[movieId] != point else { return }
+        movies[movieId] = point
+        resumePoints[key] = ResumeStore.trimmed(movies)
+        ResumeStore.save(resumePoints)
+    }
+
+    // ----- guide ---------------------------------------------------------------------------
+
+    /// What is on now and next, by XMLTV id.
+    func nowNext(for channels: [Channel], sourceId: Int64) async -> [String: NowNext] {
+        let ids = Array(Set(channels.compactMap(\.epgId)))
+        guard !ids.isEmpty else { return [:] }
+        let rows = (try? await run { try $0.nowNext(sourceId: sourceId, epgIds: ids) }) ?? []
+        return Dictionary(rows.map { ($0.epgId, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     // ----- countries -----------------------------------------------------------------------

@@ -21,7 +21,13 @@ final class PlayerModel: NSObject {
     private(set) var nowNext: NowNext?
     private(set) var status: PlaybackStatus?
     private(set) var errorMessage: String?
-    private(set) var isLoading = false
+    private(set) var isLoading = false {
+        didSet { if !isLoading { finishSkip() } }
+    }
+    /// Flipping channels with the remote; the interstitial covers the loading state (tvOS).
+    private(set) var isSkipping = false
+    /// Now and next for the playlist, by XMLTV id (tvOS channel strip).
+    private(set) var playlistGuide: [String: NowNext] = [:]
     /// Reopening a live stream that was interrupted.
     private(set) var isRecovering = false
     var isPresented = false
@@ -33,6 +39,17 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var displayObservation: NSKeyValueObservation?
     @ObservationIgnored private static let logger = Logger(subsystem: "com.soundtrackgeek.fluxtv", category: "Playback")
     @ObservationIgnored private var playToken = 0
+    @ObservationIgnored private var skipCompletion: (@Sendable (Bool) -> Void)?
+    /// The current live channel and the one before it, newest first.
+    @ObservationIgnored private var lastWatched: [Watched] = []
+    /// Where to continue the movie once it is ready.
+    @ObservationIgnored private var resumeAt: Double?
+
+    private struct Watched {
+        var channel: Channel
+        let playlist: [Channel]
+        let sourceId: Int64
+    }
     /// The current item is the provider's own HLS playlist and can still fall back to the relay.
     @ObservationIgnored private var canRelay = false
     /// The current item is the relay, started because the provider's HLS did not play.
@@ -76,7 +93,7 @@ final class PlayerModel: NSObject {
         #else
         let strip = UIHostingController(rootView: TVChannelStrip(player: self))
         strip.title = "Channels"
-        strip.preferredContentSize = CGSize(width: 0, height: 300)
+        strip.preferredContentSize = CGSize(width: 0, height: 330)
         vc.customInfoViewControllers = [strip]
         #endif
         return vc
@@ -86,12 +103,25 @@ final class PlayerModel: NSObject {
     /// Channel actions in the transport bar's menu.
     private func updateTransportBar() {
         guard let channel else { return }
+        let noun = isLive ? "Channel" : "Movie"
         var items: [UIMenuElement] = []
+        if !isLive {
+            items.append(UIAction(title: "Start from Beginning", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
+                self?.player.seek(to: .zero)
+            })
+        }
+        if let last = lastChannel {
+            items.append(UIAction(
+                title: "Last Channel: \(last.channel.displayName)", image: UIImage(systemName: "arrow.uturn.backward")
+            ) { [weak self] _ in
+                self?.playLastChannel()
+            })
+        }
         if playlist.count > 1 {
-            items.append(UIAction(title: "Previous Channel", image: UIImage(systemName: "chevron.up")) { [weak self] _ in
+            items.append(UIAction(title: "Previous \(noun)", image: UIImage(systemName: "chevron.up")) { [weak self] _ in
                 self?.zap(-1)
             })
-            items.append(UIAction(title: "Next Channel", image: UIImage(systemName: "chevron.down")) { [weak self] _ in
+            items.append(UIAction(title: "Next \(noun)", image: UIImage(systemName: "chevron.down")) { [weak self] _ in
                 self?.zap(1)
             })
         }
@@ -110,7 +140,9 @@ final class PlayerModel: NSObject {
     // ----- control -------------------------------------------------------------------------
 
     func play(_ channel: Channel, in list: [Channel], sourceId: Int64) {
+        saveResumePoint()
         playlist = list.contains(where: { $0.id == channel.id }) ? list : [channel]
+        playlistGuide = [:]
         self.sourceId = sourceId
         isPresented = true
         start(channel)
@@ -118,11 +150,56 @@ final class PlayerModel: NSObject {
 
     /// Next (+1) or previous (-1) channel in the current list.
     func zap(_ delta: Int) {
+        if let next = neighbor(delta) { start(next) }
+    }
+
+    private func neighbor(_ delta: Int) -> Channel? {
         guard let channel, playlist.count > 1,
               let index = playlist.firstIndex(where: { $0.id == channel.id })
+        else { return nil }
+        return playlist[(index + delta + playlist.count) % playlist.count]
+    }
+
+    /// The live channel watched before the current one.
+    private var lastChannel: Watched? {
+        guard isLive else { return nil }
+        return lastWatched.first { $0.channel.id != channel?.id && $0.sourceId == sourceId }
+    }
+
+    private func playLastChannel() {
+        guard let last = lastChannel else { return }
+        // Keep zapping in the current list when it has the channel.
+        if !playlist.contains(where: { $0.id == last.channel.id }) {
+            playlist = last.playlist
+            playlistGuide = [:]
+        }
+        start(last.channel)
+    }
+
+    private func rememberWatched(_ channel: Channel) {
+        guard channel.kind == .live else { return }
+        lastWatched.removeAll { $0.channel.id == channel.id && $0.sourceId == sourceId }
+        lastWatched.insert(Watched(channel: channel, playlist: playlist, sourceId: sourceId), at: 0)
+        lastWatched = Array(lastWatched.prefix(2))
+    }
+
+    private func finishSkip() {
+        guard let completion = skipCompletion else { return }
+        skipCompletion = nil
+        isSkipping = false
+        completion(true)
+    }
+
+    /// Remember where the current movie is, before it is replaced and while it plays.
+    private func saveResumePoint() {
+        guard let app, let channel, channel.kind == .movie, resumeAt == nil,
+              let item = player.currentItem, item.status == .readyToPlay
         else { return }
-        let next = playlist[(index + delta + playlist.count) % playlist.count]
-        start(next)
+        let position = item.currentTime().seconds
+        let duration = item.duration.seconds
+        // Right after opening there is nothing to learn, and the old position may still matter.
+        guard position.isFinite, duration.isFinite, position >= 5 else { return }
+        app.setResumePoint(ResumePoint(position: position, duration: duration), movieId: channel.id, sourceId: sourceId)
     }
 
     /// Switch to a specific channel from the current list.
@@ -141,6 +218,8 @@ final class PlayerModel: NSObject {
     }
 
     func stop() {
+        saveResumePoint()
+        resumeAt = nil
         playToken += 1
         statusTask?.cancel()
         statusTask = nil
@@ -170,6 +249,8 @@ final class PlayerModel: NSObject {
     /// The app left the screen. Close a live stream: it would be stale on return, and it would
     /// keep holding the account's connection.
     func enteredBackground() {
+        saveResumePoint()
+        finishSkip()
         guard channel != nil, isLive, isPresented, !isPictureInPicture, errorMessage == nil else { return }
         playToken += 1
         statusTask?.cancel()
@@ -201,12 +282,16 @@ final class PlayerModel: NSObject {
     func favoriteChanged(_ id: String, _ on: Bool) {
         if channel?.id == id { channel?.favorite = on }
         if let i = playlist.firstIndex(where: { $0.id == id }) { playlist[i].favorite = on }
+        for i in lastWatched.indices where lastWatched[i].channel.id == id { lastWatched[i].channel.favorite = on }
         #if os(tvOS)
         updateTransportBar()
         #endif
     }
 
     private func start(_ channel: Channel) {
+        saveResumePoint()
+        rememberWatched(channel)
+        resumeAt = channel.kind == .movie ? app?.resumePoint(for: channel)?.position : nil
         recoveryAttempts = 0
         hasPlayed = false
         usingRelay = false
@@ -381,6 +466,7 @@ final class PlayerModel: NSObject {
                 switch status {
                 case .readyToPlay:
                     self.isLoading = false
+                    self.resumeMovie(token: token)
                 case .failed:
                     await self.itemFailed(itemId, error: error, token: token)
                 default:
@@ -402,6 +488,20 @@ final class PlayerModel: NSObject {
                 }
             },
         ]
+    }
+
+    /// Continue a movie where it was left.
+    private func resumeMovie(token: Int) {
+        guard let position = resumeAt else { return }
+        let tolerance = CMTime(seconds: 5, preferredTimescale: 600)
+        player.seek(
+            to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: .zero
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, token == self.playToken else { return }
+                self.resumeAt = nil  // from now on the position can be saved
+            }
+        }
     }
 
     /// The current item stopped with an error. One failure can be reported more than once.
@@ -489,6 +589,13 @@ final class PlayerModel: NSObject {
                         self.nowNext = nn
                     }
                 }
+                #if os(tvOS)
+                if tick % 30 == 0, channel.kind == .live {
+                    let guide = await app.nowNext(for: self.playlist, sourceId: self.sourceId)
+                    if token == self.playToken { self.playlistGuide = guide }
+                }
+                #endif
+                if tick % 5 == 4 { self.saveResumePoint() }
                 if let s = try? await app.run({ $0.playbackStatus() }), token == self.playToken {
                     self.status = s
                     if s.state == .failed, self.errorMessage == nil {
@@ -576,4 +683,46 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
         }
         completionHandler(true)
     }
+
+    #if os(tvOS)
+    // Flipping through live channels with the remote.
+
+    nonisolated func playerViewController(
+        _ playerViewController: AVPlayerViewController, skipToNextChannel completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        MainActor.assumeIsolated { skip(1, completion: completion) }
+    }
+
+    nonisolated func playerViewController(
+        _ playerViewController: AVPlayerViewController, skipToPreviousChannel completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        MainActor.assumeIsolated { skip(-1, completion: completion) }
+    }
+
+    nonisolated func nextChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
+        MainActor.assumeIsolated { interstitial(1) }
+    }
+
+    nonisolated func previousChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
+        MainActor.assumeIsolated { interstitial(-1) }
+    }
+
+    private func skip(_ delta: Int, completion: @escaping @Sendable (Bool) -> Void) {
+        finishSkip()
+        guard let next = neighbor(delta) else {
+            completion(false)
+            return
+        }
+        start(next)
+        // Called when the channel is ready or has failed.
+        skipCompletion = completion
+        isSkipping = true
+    }
+
+    private func interstitial(_ delta: Int) -> UIViewController {
+        guard let next = neighbor(delta) else { return UIViewController() }
+        return UIHostingController(
+            rootView: ChannelInterstitial(channel: next, nowNext: next.epgId.flatMap { playlistGuide[$0] }))
+    }
+    #endif
 }

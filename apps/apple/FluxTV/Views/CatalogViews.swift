@@ -250,6 +250,22 @@ struct FavoriteButton: View {
     }
 }
 
+/// Title and progress of the current programme, for channel cards.
+struct NowPlayingLine: View {
+    let nowNext: NowNext?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: .leading, spacing: 6) {
+                if let current = nowNext?.current(at: context.date) {
+                    Text(current.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    ProgressView(value: current.progress(at: context.date)).progressViewStyle(.linear)
+                }
+            }
+        }
+    }
+}
+
 struct ChannelRow: View {
     let channel: Channel
     let nowNext: NowNext?
@@ -294,7 +310,7 @@ struct ChannelRow: View {
 
     @ViewBuilder
     private func programmeInfo(at now: Date) -> some View {
-        if let current = [nowNext?.now, nowNext?.next].compactMap({ $0 }).first(where: { $0.isOn(at: now) }) {
+        if let current = nowNext?.current(at: now) {
             Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             ProgressView(value: current.progress(at: now))
                 .progressViewStyle(.linear)
