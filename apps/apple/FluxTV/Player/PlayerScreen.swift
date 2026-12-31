@@ -242,11 +242,22 @@ struct PlayerScreen: View {
         PlayerControllerView(controller: app.player.controller)
             .ignoresSafeArea()
             .background(Color.black.ignoresSafeArea())
+            .overlay {
+                // AVKit's own interstitial closes when the channel is opened; this one looks the
+                // same and stays until it plays.
+                if app.player.isSkipping, let channel = app.player.channel {
+                    ChannelInterstitial(
+                        channel: channel,
+                        nowNext: app.player.nowNext ?? channel.epgId.flatMap { app.player.playlistGuide[$0] })
+                        .background(Color.black.ignoresSafeArea())
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay { PlayerStatusOverlay() }
     }
 }
 
-/// Shown by AVKit while flipping to another channel, until its stream is ready.
+/// The channel being opened, shown while flipping: by AVKit during the flip, then by `PlayerScreen`.
 struct ChannelInterstitial: View {
     let channel: Channel
     let nowNext: NowNext?

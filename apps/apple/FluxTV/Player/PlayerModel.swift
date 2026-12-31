@@ -30,7 +30,7 @@ final class PlayerModel: NSObject {
     private(set) var isLoading = false {
         didSet { if !isLoading { finishSkip() } }
     }
-    /// Flipping channels with the remote; the interstitial covers the loading state (tvOS).
+    /// Flipping channels with the remote; `ChannelInterstitial` covers the loading state (tvOS).
     private(set) var isSkipping = false
     /// Now and next for the playlist, by XMLTV id (tvOS channel strip).
     private(set) var playlistGuide: [String: NowNext] = [:]
@@ -91,6 +91,8 @@ final class PlayerModel: NSObject {
     private static let healthyTicks = 15
     /// How long the provider's HLS may take to show a first frame before using the relay.
     private static let directStartLimit: Duration = .seconds(15)
+    /// Without a picture by then, check whether the provider sends the channel at all.
+    private static let offlineCheckDelay: Duration = .seconds(4)
 
     var isLive: Bool { channel?.kind == .live }
 
@@ -250,9 +252,14 @@ final class PlayerModel: NSObject {
     }
 
     private func finishSkip() {
+        if isSkipping { isSkipping = false }
+        completeSkip()
+    }
+
+    /// Tell AVKit that the flip is done, so it accepts the next one.
+    private func completeSkip() {
         guard let completion = skipCompletion else { return }
         skipCompletion = nil
-        isSkipping = false
         completion(true)
     }
 
@@ -476,13 +483,21 @@ final class PlayerModel: NSObject {
         item.externalMetadata = metadata(for: channel, programme: nowNext?.now)
         observe(item, token: token)
         player.replaceCurrentItem(with: item)
+        completeSkip()
         openedAt = startedAt
         if !isRecovering { observeFirstFrame(item, token: token) }
         player.play()
         startStatusUpdates(token: token, stallTicks: local ? Self.relayStallTicks : Self.directStallTicks)
         if canRelay {
             relayWatchdog = Task { [weak self] in
-                try? await Task.sleep(for: Self.directStartLimit)
+                try? await Task.sleep(for: Self.offlineCheckDelay)
+                guard !Task.isCancelled else { return }
+                if let self, token == self.playToken, self.displayObservation != nil, !self.isPlayingItem,
+                   await Self.isOffline(url) {
+                    self.failOffline(token: token)
+                    return
+                }
+                try? await Task.sleep(for: Self.directStartLimit - Self.offlineCheckDelay)
                 guard let self, !Task.isCancelled, token == self.playToken, self.displayObservation != nil else { return }
                 // Never replace a stream that plays, even if its first frame went unnoticed.
                 if self.isPlayingItem {
@@ -493,6 +508,30 @@ final class PlayerModel: NSObject {
                 self.relay(channel, token: token, startedAt: startedAt)
             }
         }
+    }
+
+    /// Providers answer for a dead channel with a short finished clip instead of a live playlist.
+    private static func isOffline(_ url: URL) async -> Bool {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200
+        else { return false }
+        return String(decoding: data, as: UTF8.self).contains("#EXT-X-ENDLIST")
+    }
+
+    private func failOffline(token: Int) {
+        guard token == playToken, canRelay, !hasPlayed else { return }
+        Self.logger.info("the provider sent a finished clip instead of a live playlist")
+        playToken += 1
+        canRelay = false
+        statusTask?.cancel()
+        relayWatchdog?.cancel()
+        relayWatchdog = nil
+        clearObservers()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isLoading = false
+        errorMessage = "Your provider is not sending this channel right now."
     }
 
     /// The provider's own HLS did not play: serve its MPEG-TS stream through the local media
@@ -584,6 +623,11 @@ final class PlayerModel: NSObject {
         if isLive, hasPlayed || isRecovering {
             recover()
         } else if canRelay, let channel {
+            if let url = (item.asset as? AVURLAsset)?.url, await Self.isOffline(url) {
+                failOffline(token: token)
+                return
+            }
+            guard token == playToken, canRelay else { return }
             Self.logger.info("provider HLS failed (\(error?.localizedDescription ?? "unknown", privacy: .public)); switching to the relay")
             relay(channel, token: token, startedAt: ProcessInfo.processInfo.systemUptime)
         } else {
@@ -798,9 +842,17 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
             return
         }
         start(next)
-        // Called when the channel is ready or has failed.
         skipCompletion = completion
         isSkipping = true
+        // Finish the flip once the new channel is opened, not when it plays: a dead channel takes
+        // long to fail, and flipping again with a flip still pending can leave AVKit stuck.
+        // `PlayerScreen` keeps showing the channel until it is ready.
+        let token = playToken
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, token == self.playToken else { return }
+            self.completeSkip()
+        }
     }
 
     /// AVKit shows this above everything in `PlayerScreen`, but does not size it to the screen.

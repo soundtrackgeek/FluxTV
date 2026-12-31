@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.4] - 2026-12-31
+
+### Fixed
+
+- Keep channel flipping working on Apple TV when you flip on from a channel that is still loading. FluxTV now
+  finishes each flip as soon as the channel is opened.
+- Say within seconds that the provider is not sending a channel, instead of trying other ways to play it first.
+
 ## [0.8.3] - 2026-12-31
 
 ### Fixed
