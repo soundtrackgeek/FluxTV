@@ -256,7 +256,7 @@
 		003015C1D7FA2D43AF77EAC0 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
 				GENERATE_INFOPLIST_FILE = "YES";
@@ -266,7 +266,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.soundtrackgeek.fluxtv.tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = "iphoneos";
@@ -297,7 +297,7 @@
 		2E57E90145562F4D10FE010E /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
 				GENERATE_INFOPLIST_FILE = "YES";
@@ -307,7 +307,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.soundtrackgeek.fluxtv.tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = "iphoneos";
@@ -324,7 +324,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "AccentColor";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
@@ -338,7 +338,7 @@
 					"$(inherited)",
 					"$(BUILT_PRODUCTS_DIR)",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lfluxtv_ffi",
@@ -366,7 +366,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "AccentColor";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = "x86_64";
@@ -379,7 +379,7 @@
 					"$(inherited)",
 					"$(BUILT_PRODUCTS_DIR)",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lfluxtv_ffi",
@@ -425,7 +425,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "AccentColor";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
@@ -439,7 +439,7 @@
 					"$(inherited)",
 					"$(BUILT_PRODUCTS_DIR)",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lfluxtv_ffi",
@@ -467,7 +467,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "AccentColor";
 				CODE_SIGN_STYLE = "Automatic";
-				CURRENT_PROJECT_VERSION = "10";
+				CURRENT_PROJECT_VERSION = "11";
 				DEVELOPMENT_TEAM = "3L5769JKCM";
 				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = "x86_64";
@@ -480,7 +480,7 @@
 					"$(inherited)",
 					"$(BUILT_PRODUCTS_DIR)",
 				);
-				MARKETING_VERSION = "0.8.0";
+				MARKETING_VERSION = "0.8.1";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lfluxtv_ffi",

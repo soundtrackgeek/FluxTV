@@ -69,6 +69,8 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var stopTask: Task<Void, Never>?
     /// Live playback was closed because the app went to the background (tvOS).
     @ObservationIgnored private var isSuspended = false
+    /// When the current channel was opened, for the time to the first frame.
+    @ObservationIgnored private var openedAt: TimeInterval = 0
     /// Waits before each attempt to reopen an interrupted live stream.
     private static let recoveryDelays: [Duration] = [.zero, .seconds(2), .seconds(5), .seconds(10), .seconds(20)]
     /// Status ticks (2 s each) without progress before a live stream is reopened. The relay
@@ -410,13 +412,19 @@ final class PlayerModel: NSObject {
         item.externalMetadata = metadata(for: channel, programme: nowNext?.now)
         observe(item, token: token)
         player.replaceCurrentItem(with: item)
-        if !isRecovering { observeFirstFrame(item, token: token, startedAt: startedAt) }
+        openedAt = startedAt
+        if !isRecovering { observeFirstFrame(item, token: token) }
         player.play()
         startStatusUpdates(token: token, stallTicks: local ? Self.relayStallTicks : Self.directStallTicks)
         if canRelay {
             relayWatchdog = Task { [weak self] in
                 try? await Task.sleep(for: Self.directStartLimit)
                 guard let self, !Task.isCancelled, token == self.playToken, self.displayObservation != nil else { return }
+                // Never replace a stream that plays, even if its first frame went unnoticed.
+                if self.isPlayingItem {
+                    self.playbackStarted()
+                    return
+                }
                 Self.logger.info("provider HLS showed no picture in time; switching to the relay")
                 self.relay(channel, token: token, startedAt: startedAt)
             }
@@ -466,6 +474,8 @@ final class PlayerModel: NSObject {
                 switch status {
                 case .readyToPlay:
                     self.isLoading = false
+                    // The picture can be on screen before this status arrives.
+                    if self.displayObservation != nil, self.controller.isReadyForDisplay { self.playbackStarted() }
                     self.resumeMovie(token: token)
                 case .failed:
                     await self.itemFailed(itemId, error: error, token: token)
@@ -518,28 +528,37 @@ final class PlayerModel: NSObject {
         }
     }
 
-    private func observeFirstFrame(_ item: AVPlayerItem, token: Int, startedAt: TimeInterval) {
+    private func observeFirstFrame(_ item: AVPlayerItem, token: Int) {
         displayObservation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, change in
             guard change.newValue == true else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.displayObservation != nil, token == self.playToken, self.player.currentItem === item,
                       self.controller.isReadyForDisplay, item.status == .readyToPlay
                 else { return }
-                let milliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-                let path = self.canRelay ? "provider HLS" : "relay"
-                Self.logger.info("time to first frame: \(milliseconds, privacy: .public) ms (Apple, \(path, privacy: .public))")
-                self.isLoading = false
-                self.hasPlayed = true
-                self.displayObservation = nil
-                self.relayWatchdog?.cancel()
-                self.relayWatchdog = nil
-                if self.canRelay {
-                    self.directSources.insert(self.sourceId)
-                    self.canRelay = false
-                } else if self.relayedAfterDirect, !self.directSources.contains(self.sourceId) {
-                    self.relayOnlySources.insert(self.sourceId)
-                }
+                self.playbackStarted()
             }
+        }
+    }
+
+    private var isPlayingItem: Bool {
+        player.currentItem?.status == .readyToPlay && player.timeControlStatus == .playing
+    }
+
+    /// The channel shows a picture or advances: keep this stream, and remember which kind works.
+    private func playbackStarted() {
+        let milliseconds = Int((ProcessInfo.processInfo.systemUptime - openedAt) * 1000)
+        let path = usingRelay ? "relay" : "direct"
+        Self.logger.info("time to first frame: \(milliseconds, privacy: .public) ms (Apple, \(path, privacy: .public))")
+        isLoading = false
+        hasPlayed = true
+        displayObservation = nil
+        relayWatchdog?.cancel()
+        relayWatchdog = nil
+        if canRelay {
+            directSources.insert(sourceId)
+            canRelay = false
+        } else if relayedAfterDirect, !directSources.contains(sourceId) {
+            relayOnlySources.insert(sourceId)
         }
     }
 
@@ -615,6 +634,7 @@ final class PlayerModel: NSObject {
                     } else if let last = lastTime, abs(time - last) > 0.05 {
                         stalled = 0
                         if state == .playing {
+                            if self.displayObservation != nil { self.playbackStarted() }
                             self.hasPlayed = true
                             self.isRecovering = false
                             healthy += 1
@@ -700,11 +720,11 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
     }
 
     nonisolated func nextChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
-        MainActor.assumeIsolated { interstitial(1) }
+        MainActor.assumeIsolated { interstitial() }
     }
 
     nonisolated func previousChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
-        MainActor.assumeIsolated { interstitial(-1) }
+        MainActor.assumeIsolated { interstitial() }
     }
 
     private func skip(_ delta: Int, completion: @escaping @Sendable (Bool) -> Void) {
@@ -719,10 +739,14 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
         isSkipping = true
     }
 
-    private func interstitial(_ delta: Int) -> UIViewController {
-        guard let next = neighbor(delta) else { return UIViewController() }
-        return UIHostingController(
-            rootView: ChannelInterstitial(channel: next, nowNext: next.epgId.flatMap { playlistGuide[$0] }))
+    /// Only a backdrop: AVKit does not size this view to the screen, so `PlayerScreen` draws the
+    /// channel's name and programme itself.
+    private func interstitial() -> UIViewController {
+        let vc = UIViewController()
+        vc.view.frame = controller.view.bounds
+        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        vc.view.backgroundColor = .black
+        return vc
     }
     #endif
 }

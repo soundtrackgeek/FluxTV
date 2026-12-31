@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-31
+
+### Fixed
+
+- Stop replacing a live channel that plays normally after 15 seconds on Apple TV, iPhone and iPad. A first
+  picture that went unnoticed made FluxTV switch to its local relay.
+- Stop the local relay from buffering after about 12 seconds. When a provider opens with a burst of video,
+  the relay no longer drops segments the player has not fetched yet.
+- Show the channel name and programme in the middle of the screen when flipping channels on Apple TV, not
+  cut off in the corner.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

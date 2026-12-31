@@ -237,11 +237,19 @@ struct PlayerScreen: View {
     var body: some View {
         PlayerControllerView(controller: app.player.controller)
             .ignoresSafeArea()
+            .background(Color.black.ignoresSafeArea())
+            .overlay {
+                if app.player.isSkipping, let channel = app.player.channel {
+                    ChannelInterstitial(
+                        channel: channel,
+                        nowNext: app.player.nowNext ?? channel.epgId.flatMap { app.player.playlistGuide[$0] })
+                }
+            }
             .overlay { PlayerStatusOverlay() }
     }
 }
 
-/// Shown while flipping to another channel, until its stream is ready.
+/// Covers the screen while flipping to another channel, until its stream is ready.
 struct ChannelInterstitial: View {
     let channel: Channel
     let nowNext: NowNext?
@@ -249,13 +257,18 @@ struct ChannelInterstitial: View {
     var body: some View {
         VStack(spacing: 24) {
             ChannelLogo(channel: channel, size: 200)
-            Text(channel.displayName).font(.title2.bold())
+            Text(channel.displayName)
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(maxWidth: 1200)
             NowPlayingLine(nowNext: nowNext).frame(width: 500)
             ProgressView()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black)
+        .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
+        .allowsHitTesting(false)
     }
 }
 

@@ -30,8 +30,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::types::{PlaybackStatus, StreamState};
 
-/// Segments kept in memory (late requests and the playlist window).
-const KEEP_SEGMENTS: usize = 12;
+/// Segments kept in memory after they leave the playlist, for late requests.
+const LATE_SEGMENTS: u64 = 6;
+/// Upper bound for the playlist window, which limits memory use.
+const MAX_WINDOW_SECS: f64 = 90.0;
 /// Apple's linear HLS minimum. Keep more when short GOPs leave too little media.
 const MIN_PLAYLIST_SEGMENTS: usize = 6;
 const START_TIMEOUT: Duration = Duration::from_secs(45);
@@ -194,6 +196,10 @@ struct LiveSession {
 struct LiveData {
     segments: VecDeque<Arc<Segment>>,
     playlist_first_sequence: u64,
+    /// When the window last slid; `None` until the player has received a playlist.
+    slid_at: Option<Instant>,
+    /// Seconds of media the window may still drop (see [`LiveData::slide`]).
+    slide_credit: f64,
     evicted_discontinuities: u64,
     target: u32,
     info: StreamInfo,
@@ -205,6 +211,44 @@ struct LiveData {
     running: bool,
 }
 
+impl LiveData {
+    /// The listed window can start playback.
+    fn is_playable(&self, count: usize, duration: f64) -> bool {
+        count >= MIN_PLAYLIST_SEGMENTS && duration >= 3.0 * f64::from(self.target)
+    }
+
+    /// Drop old segments from the playlist, no faster than they are played. Providers send a
+    /// burst of buffered video on connect; sliding along with it would remove segments the
+    /// player has not fetched yet.
+    fn slide(&mut self) {
+        let now = Instant::now();
+        if let Some(at) = &mut self.slid_at {
+            self.slide_credit += (now - *at).as_secs_f64();
+            *at = now;
+        }
+        let listed = self.segments.iter().filter(|s| s.sequence >= self.playlist_first_sequence);
+        let (mut count, mut duration) = listed.fold((0, 0.0), |(n, d), s| (n + 1, d + s.duration));
+        while count > 0 {
+            let first = self.segments[self.segments.len() - count].duration;
+            let played = self.slide_credit >= first && self.is_playable(count - 1, duration - first);
+            if !played && duration <= MAX_WINDOW_SECS {
+                // Time without new media (paused, reconnecting) must not add up.
+                self.slide_credit = self.slide_credit.min(first);
+                break;
+            }
+            self.slide_credit = (self.slide_credit - first).max(0.0);
+            self.playlist_first_sequence = self.segments[self.segments.len() - count].sequence + 1;
+            count -= 1;
+            duration -= first;
+        }
+        while self.segments.front().is_some_and(|s| s.sequence + LATE_SEGMENTS < self.playlist_first_sequence) {
+            if self.segments.pop_front().is_some_and(|s| s.discontinuity) {
+                self.evicted_discontinuities += 1;
+            }
+        }
+    }
+}
+
 impl LiveSession {
     fn new(upstream: String) -> Arc<Self> {
         Arc::new(Self {
@@ -214,6 +258,8 @@ impl LiveSession {
             data: Mutex::new(LiveData {
                 segments: VecDeque::new(),
                 playlist_first_sequence: 0,
+                slid_at: None,
+                slide_credit: 0.0,
                 evicted_discontinuities: 0,
                 target: 2,
                 info: StreamInfo::default(),
@@ -244,18 +290,12 @@ impl LiveSession {
             return false;
         }
         self.update(|d| {
-            for s in segments {
-                d.segments.push_back(Arc::new(s));
-                while d.segments.len() > KEEP_SEGMENTS {
-                    if d.segments.pop_front().is_some_and(|s| s.discontinuity) {
-                        d.evicted_discontinuities += 1;
-                    }
-                }
-            }
+            d.segments.extend(segments.into_iter().map(Arc::new));
             d.info = info;
             if let Some(t) = target {
                 d.target = t;
             }
+            d.slide();
             d.state = StreamState::Playing;
             d.message = None;
         });
@@ -268,22 +308,14 @@ impl LiveSession {
             return None;
         }
         d.last_access = Instant::now();
+        d.slide();
         let target = d.segments.iter().map(|s| s.duration.round() as u32).max().unwrap_or(0).max(d.target);
-        let mut duration = 0.0;
-        let mut count = 0;
-        // A published media sequence can only move forward, even if new GOPs are shorter.
-        for segment in d.segments.iter().rev().take_while(|s| s.sequence >= d.playlist_first_sequence) {
-            duration += segment.duration;
-            count += 1;
-            if count >= MIN_PLAYLIST_SEGMENTS && duration >= 3.0 * f64::from(target) {
-                break;
-            }
-        }
-        if count < MIN_PLAYLIST_SEGMENTS || duration < 3.0 * f64::from(target) {
+        d.target = target;
+        let start = d.segments.iter().take_while(|s| s.sequence < d.playlist_first_sequence).count();
+        if !d.is_playable(d.segments.len() - start, d.segments.iter().skip(start).map(|s| s.duration).sum()) {
             return None;
         }
-        let start = d.segments.len() - count;
-        d.playlist_first_sequence = d.segments[start].sequence;
+        d.slid_at.get_or_insert_with(Instant::now);
         let entries: Vec<PlaylistEntry> = d
             .segments
             .iter()
@@ -1199,5 +1231,40 @@ mod tests {
         .await
         .expect("live playlist must advance after startup");
         server.stop();
+    }
+
+    fn listed(playlist: &str) -> Vec<u64> {
+        playlist.lines().filter_map(|l| l.strip_suffix(".ts")?.parse().ok()).collect()
+    }
+
+    /// Providers open with a burst of buffered video. The player has only seen the first
+    /// playlist by then, so the window must not slide past segments it still has to fetch.
+    #[test]
+    fn startup_burst_does_not_push_unplayed_segments_out_of_the_playlist() {
+        let session = LiveSession::new(String::new());
+        let gop = 50;
+        let feed = |from: u64, to: u64| (from..to).for_each(|f| {
+            session.feed(&ts_frame_with_gop(f, gop));
+        });
+        feed(0, 6 * gop + 1);
+        let first = listed(&session.playlist().unwrap());
+        assert_eq!(first, (0..6).collect::<Vec<_>>());
+        feed(6 * gop + 1, 20 * gop + 1);
+        assert_eq!(listed(&session.playlist().unwrap()), (0..20).collect::<Vec<_>>());
+
+        // Five seconds of playback later, two 2 s segments have been played.
+        lock(&session.data).slid_at = Some(Instant::now() - Duration::from_secs(5));
+        assert_eq!(listed(&session.playlist().unwrap()), (2..20).collect::<Vec<_>>());
+
+        // A long pause drops played media, but a new burst still must not outrun the player.
+        lock(&session.data).slid_at = Some(Instant::now() - Duration::from_secs(600));
+        assert_eq!(listed(&session.playlist().unwrap()), (14..20).collect::<Vec<_>>());
+        feed(20 * gop + 1, 34 * gop + 1);
+        let after = listed(&session.playlist().unwrap());
+        assert!(after[0] <= 15 && after.last() == Some(&33), "{after:?}");
+
+        // Memory stays bounded when the provider keeps sending faster than real time.
+        feed(34 * gop + 1, 200 * gop + 1);
+        assert!(lock(&session.data).segments.len() <= 45 + LATE_SEGMENTS as usize);
     }
 }
