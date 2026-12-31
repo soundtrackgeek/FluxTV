@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] - 2026-12-31
+
+### Fixed
+
+- Show the channel logo, name and programme again when flipping channels on Apple TV. 0.8.1 showed a black screen.
+
 ## [0.8.1] - 2026-12-31
 
 ### Fixed

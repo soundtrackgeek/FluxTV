@@ -720,11 +720,11 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
     }
 
     nonisolated func nextChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
-        MainActor.assumeIsolated { interstitial() }
+        MainActor.assumeIsolated { interstitial(1) }
     }
 
     nonisolated func previousChannelInterstitialViewController(for playerViewController: AVPlayerViewController) -> UIViewController {
-        MainActor.assumeIsolated { interstitial() }
+        MainActor.assumeIsolated { interstitial(-1) }
     }
 
     private func skip(_ delta: Int, completion: @escaping @Sendable (Bool) -> Void) {
@@ -739,14 +739,24 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
         isSkipping = true
     }
 
-    /// Only a backdrop: AVKit does not size this view to the screen, so `PlayerScreen` draws the
-    /// channel's name and programme itself.
-    private func interstitial() -> UIViewController {
-        let vc = UIViewController()
-        vc.view.frame = controller.view.bounds
-        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        vc.view.backgroundColor = .black
-        return vc
+    /// AVKit shows this above everything in `PlayerScreen`, but does not size it to the screen.
+    /// The content gets a fixed screen size inside a container, so AVKit's layout can't shrink it.
+    private func interstitial(_ delta: Int) -> UIViewController {
+        let container = UIViewController()
+        let bounds = UIScreen.main.bounds
+        container.view.frame = bounds
+        container.view.backgroundColor = .black
+        guard let next = neighbor(delta) else { return container }
+        let content = UIHostingController(
+            rootView: ChannelInterstitial(channel: next, nowNext: next.epgId.flatMap { playlistGuide[$0] })
+                .frame(width: bounds.width, height: bounds.height))
+        content.safeAreaRegions = []
+        container.addChild(content)
+        content.view.frame = bounds
+        content.view.autoresizingMask = []
+        container.view.addSubview(content.view)
+        content.didMove(toParent: container)
+        return container
     }
     #endif
 }

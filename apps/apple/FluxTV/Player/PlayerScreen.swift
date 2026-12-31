@@ -238,18 +238,11 @@ struct PlayerScreen: View {
         PlayerControllerView(controller: app.player.controller)
             .ignoresSafeArea()
             .background(Color.black.ignoresSafeArea())
-            .overlay {
-                if app.player.isSkipping, let channel = app.player.channel {
-                    ChannelInterstitial(
-                        channel: channel,
-                        nowNext: app.player.nowNext ?? channel.epgId.flatMap { app.player.playlistGuide[$0] })
-                }
-            }
             .overlay { PlayerStatusOverlay() }
     }
 }
 
-/// Covers the screen while flipping to another channel, until its stream is ready.
+/// Shown by AVKit while flipping to another channel, until its stream is ready.
 struct ChannelInterstitial: View {
     let channel: Channel
     let nowNext: NowNext?
@@ -266,9 +259,8 @@ struct ChannelInterstitial: View {
             ProgressView()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background(.black)
         .environment(\.colorScheme, .dark)
-        .allowsHitTesting(false)
     }
 }
 
