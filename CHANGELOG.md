@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] - 2026-12-31
+
+### Fixed
+
+- Keep channel flipping working on Apple TV after a channel that could not be played. Errors now use a system
+  alert with Next Channel, Previous Channel, Try Again and Close, which returns the remote to the player.
+
 ## [0.8.2] - 2026-12-31
 
 ### Fixed

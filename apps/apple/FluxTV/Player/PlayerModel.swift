@@ -20,7 +20,13 @@ final class PlayerModel: NSObject {
     private(set) var playlist: [Channel] = []
     private(set) var nowNext: NowNext?
     private(set) var status: PlaybackStatus?
-    private(set) var errorMessage: String?
+    private(set) var errorMessage: String? {
+        didSet {
+            #if os(tvOS)
+            if errorMessage != oldValue { updateErrorAlert() }
+            #endif
+        }
+    }
     private(set) var isLoading = false {
         didSet { if !isLoading { finishSkip() } }
     }
@@ -39,6 +45,10 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var displayObservation: NSKeyValueObservation?
     @ObservationIgnored private static let logger = Logger(subsystem: "com.soundtrackgeek.fluxtv", category: "Playback")
     @ObservationIgnored private var playToken = 0
+    #if os(tvOS)
+    @ObservationIgnored private var errorAlert: UIAlertController?
+    @ObservationIgnored private var errorAlertTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var skipCompletion: (@Sendable (Bool) -> Void)?
     /// The current live channel and the one before it, newest first.
     @ObservationIgnored private var lastWatched: [Watched] = []
@@ -136,6 +146,60 @@ final class PlayerModel: NSObject {
             Task { await app.toggleFavorite(channel) }
         })
         controller.transportBarCustomMenuItems = items
+    }
+    #endif
+
+    #if os(tvOS)
+    /// Errors use a system alert on tvOS. Buttons on top of the player would take the remote's
+    /// focus away from it, and channel flipping stops working when the player doesn't get it
+    /// back. The system returns focus to the player when an alert closes.
+    private func updateErrorAlert() {
+        guard let errorMessage else {
+            errorAlertTask?.cancel()
+            errorAlertTask = nil
+            errorAlert?.dismiss(animated: false)
+            errorAlert = nil
+            return
+        }
+        if let errorAlert {
+            errorAlert.message = errorMessage
+            return
+        }
+        errorAlertTask?.cancel()
+        errorAlertTask = Task { [weak self] in
+            // A channel can fail while the player screen is still opening.
+            while !Task.isCancelled {
+                guard let self, let message = self.errorMessage else { return }
+                if self.controller.viewIfLoaded?.window != nil, self.controller.presentedViewController == nil,
+                   !self.controller.isBeingPresented {
+                    let alert = self.makeErrorAlert(message)
+                    self.errorAlert = alert
+                    self.controller.present(alert, animated: true)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    private func makeErrorAlert(_ message: String) -> UIAlertController {
+        let alert = UIAlertController(title: channel?.displayName, message: message, preferredStyle: .alert)
+        func add(_ title: String, style: UIAlertAction.Style = .default, _ action: @escaping (PlayerModel) -> Void) {
+            alert.addAction(UIAlertAction(title: title, style: style) { [weak self] _ in
+                guard let self else { return }
+                self.errorAlert = nil  // the system has closed it
+                action(self)
+            })
+        }
+        if playlist.count > 1 {
+            let noun = isLive ? "Channel" : "Movie"
+            add("Next \(noun)") { $0.zap(1) }
+            add("Previous \(noun)") { $0.zap(-1) }
+        }
+        add("Try Again") { $0.retry() }
+        // Also the remote's Back button.
+        add("Close", style: .cancel) { $0.isPresented = false }
+        return alert
     }
     #endif
 

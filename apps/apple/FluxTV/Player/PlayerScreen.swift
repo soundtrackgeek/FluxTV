@@ -9,13 +9,15 @@ struct PlayerControllerView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
 }
 
-/// Loading spinner and error message on top of the video.
+/// Loading spinner and error message on top of the video. On tvOS `PlayerModel` shows errors in a
+/// system alert instead, so nothing here can take focus from the player.
 struct PlayerStatusOverlay: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let player = app.player
         ZStack {
+            #if os(iOS)
             if let error = player.errorMessage {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.yellow)
@@ -33,7 +35,9 @@ struct PlayerStatusOverlay: View {
                 .frame(maxWidth: 560)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
                 .padding()
-            } else if player.isLoading, !player.isSkipping {
+            }
+            #endif
+            if player.errorMessage == nil, player.isLoading, !player.isSkipping {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large).tint(.white)
                     if let channel = player.channel {
